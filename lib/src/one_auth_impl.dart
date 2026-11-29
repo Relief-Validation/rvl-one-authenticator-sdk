@@ -93,6 +93,9 @@ class OneAuth implements OneAuthInterface {
       _pushManager.notifyChallengeReceived(data);
 
   @override
+  String? get nonceBase64 => _nonceBase64;
+
+  @override
   Map<String, dynamic>? get latestPushChallengeData =>
       _pushManager.latestChallengeData;
 

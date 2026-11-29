@@ -24,6 +24,9 @@ abstract class OneAuthInterface {
   /// Emits a challenge payload to listening UI components.
   void notifyChallengeReceived(Map<String, dynamic> data);
 
+  /// Retrieves the stored enrollment nonceBase64 if fetched during enrollment.
+  String? get nonceBase64;
+
   /// Retrieves the most recent push challenge payload received by the SDK.
   Map<String, dynamic>? get latestPushChallengeData;
 

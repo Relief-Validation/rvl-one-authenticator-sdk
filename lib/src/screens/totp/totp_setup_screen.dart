@@ -14,6 +14,7 @@ class OneAuthTotpSetupScreen extends StatefulWidget {
   final OneAuthUser user;
   final String? csrPem;
   final String? sessionToken;
+  final String? nonceBase64;
   final bool isVerification;
   final String title;
   final String subtitle;
@@ -25,6 +26,7 @@ class OneAuthTotpSetupScreen extends StatefulWidget {
     required this.user,
     this.csrPem,
     this.sessionToken,
+    this.nonceBase64,
     this.isVerification = false,
     this.title = 'TOTP Verification',
     this.subtitle = 'Enter the 6-digit code from your authenticator app to link your account.',
@@ -83,36 +85,15 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
       try {
         String? secret;
 
-        // 1. If verifying current TOTP, use existing stored secret from _secureStorage.read(key: 'totp_secret_$userId')
-        if (widget.isVerification) {
-          secret = await OneAuth().getTotpSecret(widget.user.id);
-          debugPrint('OneAuth TOTP: Verifying current TOTP using stored secret for userId ${widget.user.id}: $secret');
-        } else if (widget.sessionToken != null && widget.sessionToken!.isNotEmpty) {
-          // 2. If setting a new TOTP, use sessionToken directly as the new secret and save it
-          secret = widget.sessionToken!;
-          await OneAuth().setTotpSecret(widget.user.id, secret);
-          debugPrint('OneAuth TOTP: Setting new TOTP secret using sessionToken for userId ${widget.user.id}: $secret');
-        } else {
-          secret = await OneAuth().getTotpSecret(widget.user.id);
-          debugPrint('OneAuth TOTP: Retrieved existing secret for userId ${widget.user.id}: $secret');
-        }
-
         if (secret == null || secret.isEmpty) {
-          try {
-            final nonceData = await OneAuth().getEnrollmentNonce(widget.user.id);
-            final nonceBase64 = nonceData['nonceBase64'] ??
-                nonceData['data']?['nonceBase64'] ??
-                nonceData['nonce_base64'] ??
-                nonceData['nonce'];
-            if (nonceBase64 != null && nonceBase64 is String && nonceBase64.isNotEmpty) {
-              secret = OneAuthTotpGenerator.generateSecretFromNonce(nonceBase64);
-            }
-          } catch (e) {
-            debugPrint('OneAuth TOTP: Error fetching nonce for TOTP secret: $e');
+          final nonceBase64 = widget.nonceBase64 ?? OneAuth().nonceBase64;
+          if (nonceBase64 != null && nonceBase64.isNotEmpty) {
+            secret = OneAuthTotpGenerator.generateSecretFromNonce(nonceBase64);
+          } else {
+            secret = OneAuthTotpGenerator.generateSecret();
           }
-          secret ??= OneAuthTotpGenerator.generateSecret();
           await OneAuth().setTotpSecret(widget.user.id, secret);
-          debugPrint('OneAuth TOTP: Generated and stored secret for userId ${widget.user.id}: $secret');
+          debugPrint('OneAuth TOTP: Generated and stored secret using earlier nonceBase64 for userId ${widget.user.id}: $secret');
         }
 
         if (secret.isEmpty) {
