@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'secure_id_manager.dart';
 import '../api/dio_client.dart';
 import '../one_auth_impl.dart';
@@ -150,6 +151,18 @@ Future<void> _handleChallengeAction(String? actionId, String? payload) async {
   }
 }
 
+/// Calculates a deterministic notification ID based on challenge payload parameters,
+/// preventing duplicate stacked notification cards when the server sends multiple FCM messages.
+int _getChallengeNotificationId(Map<String, dynamic> data) {
+  final key = data['txnId'] ??
+      data['txn_id'] ??
+      data['customerUniqueKey'] ??
+      data['messageId'] ??
+      data['action'] ??
+      'one_auth_challenge';
+  return key.toString().hashCode.abs() % 100000;
+}
+
 /// Builds the platform notification details for a challenge push, reusing the
 /// shared high-importance channel and YES/NO actions when applicable.
 NotificationDetails _buildChallengeNotificationDetails(Map<String, dynamic> data) {
@@ -161,7 +174,6 @@ NotificationDetails _buildChallengeNotificationDetails(Map<String, dynamic> data
       importance: Importance.max,
       priority: Priority.high,
       icon: 'ic_one_auth_notification',
-      largeIcon: const DrawableResourceAndroidBitmap('ic_bank_logo'),
       color: const Color(0xFF0D2842),
       actions: _isPushApproval(data) ? _pushApprovalActions : null,
     ),
@@ -198,7 +210,7 @@ Future<void> _oneAuthBackgroundMessageHandler(RemoteMessage message) async {
       final body = message.data['body'] ?? message.data['message'] ?? 'Approve login request?';
 
       await localNotifications.show(
-        message.hashCode,
+        _getChallengeNotificationId(message.data),
         title,
         body,
         _buildChallengeNotificationDetails(message.data),
@@ -230,6 +242,17 @@ class OneAuthPushManager {
   /// Requests notification permissions for FCM and push challenges.
   Future<NotificationSettings> requestNotificationPermission() async {
     try {
+      // 1. Ensure Firebase app is initialized first before calling messaging APIs
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(
+          options: defaultOneAuthFirebaseOptions,
+        );
+      }
+
+      // 2. Request Android 13+ OS runtime notification permission
+      await Permission.notification.request();
+
+      // 3. Request FCM messaging permission
       final settings = await _fcm.requestPermission(
         alert: true,
         badge: true,
@@ -276,11 +299,11 @@ class OneAuthPushManager {
           AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.createNotificationChannel(_highImportanceChannel);
 
-      // Enable heads-up notification banners when app is open in Foreground
+      // Disable default FCM foreground alert so flutter_local_notifications handles single banner with action buttons
       await _fcm.setForegroundNotificationPresentationOptions(
-        alert: true,
+        alert: false,
         badge: true,
-        sound: true,
+        sound: false,
       );
 
       // 3. Register Top-Level Background Handler
@@ -297,20 +320,25 @@ class OneAuthPushManager {
       });
 
       // 7. Foreground Push Handler (Triggers local heads-up banner)
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
         _logRawRemoteMessage(message, 'Foreground');
 
         final notification = message.notification;
         final title = notification?.title ?? message.data['title'] ?? 'OneAuth Challenge';
         final body = notification?.body ?? message.data['body'] ?? message.data['message'] ?? 'Approve login request?';
 
-        _localNotifications.show(
-          message.hashCode,
-          title,
-          body,
-          _buildChallengeNotificationDetails(message.data),
-          payload: jsonEncode(message.data),
-        );
+        try {
+          await _localNotifications.show(
+            _getChallengeNotificationId(message.data),
+            title,
+            body,
+            _buildChallengeNotificationDetails(message.data),
+            payload: jsonEncode(message.data),
+          );
+          debugPrint('OneAuth SDK: Local notification displayed for message ${message.messageId}.');
+        } catch (e) {
+          debugPrint('OneAuth SDK: Error displaying local notification in foreground: $e');
+        }
 
         _processPushData(message.data);
       });
