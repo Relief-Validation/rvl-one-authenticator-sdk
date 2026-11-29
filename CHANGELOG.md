@@ -1,3 +1,8 @@
+## 0.12.1
+
+* Passed and saved TOTP secret from the `choose_type` API response in the change TOTP setup flow.
+* Updated `README.md` version reference to `v0.12.1`.
+
 ## 0.12.0
 
 * Preserved device binding on logout (`clearSession()`) and added account mismatch validation in `OneAuth`.
