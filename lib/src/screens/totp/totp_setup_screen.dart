@@ -83,8 +83,10 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
       if (!mounted) return;
 
       try {
-        String? secret;
+        // 1. Try reading stored secret from secure storage (e.g. for verifying current TOTP)
+        String? secret = await OneAuth().getTotpSecret(widget.user.id);
 
+        // 2. If no stored secret exists in secure storage, derive from earlier nonceBase64
         if (secret == null || secret.isEmpty) {
           final nonceBase64 = widget.nonceBase64 ?? OneAuth().nonceBase64;
           if (nonceBase64 != null && nonceBase64.isNotEmpty) {
@@ -93,7 +95,9 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
             secret = OneAuthTotpGenerator.generateSecret();
           }
           await OneAuth().setTotpSecret(widget.user.id, secret);
-          debugPrint('OneAuth TOTP: Generated and stored secret using earlier nonceBase64 for userId ${widget.user.id}: $secret');
+          debugPrint('OneAuth TOTP: Derived and saved new secret to secure storage: $secret');
+        } else {
+          debugPrint('OneAuth TOTP: Loaded existing secret from secure storage: $secret');
         }
 
         if (secret.isEmpty) {

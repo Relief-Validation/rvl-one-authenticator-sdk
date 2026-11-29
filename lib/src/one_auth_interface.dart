@@ -60,8 +60,8 @@ abstract class OneAuthInterface {
   /// Sets the TOTP secret for the current session/user.
   Future<void> setTotpSecret(String userId, String secret);
 
-  /// Retrieves the TOTP secret.
-  Future<String?> getTotpSecret(String userId);
+  /// Retrieves the TOTP secret from secure storage.
+  Future<String?> getTotpSecret([String? userId]);
 
   /// Retrieves the issued certificate PEM.
   Future<String?> getCertificate();

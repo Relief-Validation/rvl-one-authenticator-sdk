@@ -98,26 +98,31 @@ class _OneAuthPinVerificationScreenState extends State<OneAuthPinVerificationScr
       try {
         const storage = FlutterSecureStorage();
         final userId = await storage.read(key: 'authenticatorUserId');
-        String? secret;
-        if (userId != null && userId.isNotEmpty) {
-          secret = await OneAuth().getTotpSecret(userId);
-        }
 
+        // 1. Read stored secret from secure storage (tries userId, authenticatorUserId, and global key)
+        String? secret = await OneAuth().getTotpSecret(userId);
+
+        // 2. If no stored secret exists, derive from earlier nonceBase64 or fetch nonce
         if (secret == null || secret.isEmpty) {
-          if (userId != null && userId.isNotEmpty) {
+          final nonceBase64 = OneAuth().nonceBase64;
+          if (nonceBase64 != null && nonceBase64.isNotEmpty) {
+            secret = OneAuthTotpGenerator.generateSecretFromNonce(nonceBase64);
+          } else if (userId != null && userId.isNotEmpty) {
             try {
               final nonceData = await OneAuth().getEnrollmentNonce(userId);
-              final nonceBase64 = nonceData['nonceBase64'] ??
+              final fetchedNonce = nonceData['nonceBase64'] ??
                   nonceData['data']?['nonceBase64'] ??
                   nonceData['nonce_base64'] ??
                   nonceData['nonce'];
-              if (nonceBase64 != null && nonceBase64 is String && nonceBase64.isNotEmpty) {
-                secret = OneAuthTotpGenerator.generateSecretFromNonce(nonceBase64);
-                await OneAuth().setTotpSecret(userId, secret);
+              if (fetchedNonce != null && fetchedNonce is String && fetchedNonce.isNotEmpty) {
+                secret = OneAuthTotpGenerator.generateSecretFromNonce(fetchedNonce);
               }
             } catch (e) {
               debugPrint('OneAuth: Error obtaining nonce for TOTP: $e');
             }
+          }
+          if (secret != null && secret.isNotEmpty) {
+            await OneAuth().setTotpSecret(userId ?? '', secret);
           }
         }
 

@@ -359,12 +359,24 @@ class OneAuth implements OneAuthInterface {
     _ensureInitialized();
     debugPrint('OneAuth: Saving TOTP secret for userId $userId: $secret');
     await _secureStorage.write(key: 'totp_secret_$userId', value: secret);
+    await _secureStorage.write(key: 'totp_secret', value: secret);
   }
 
   @override
-  Future<String?> getTotpSecret(String userId) async {
+  Future<String?> getTotpSecret([String? userId]) async {
     _ensureInitialized();
-    return await _secureStorage.read(key: 'totp_secret_$userId');
+    String? secret;
+    if (userId != null && userId.isNotEmpty) {
+      secret = await _secureStorage.read(key: 'totp_secret_$userId');
+    }
+    secret ??= await _secureStorage.read(key: 'totp_secret');
+    if (secret == null || secret.isEmpty) {
+      final authUserId = await _secureStorage.read(key: 'authenticatorUserId');
+      if (authUserId != null && authUserId.isNotEmpty) {
+        secret = await _secureStorage.read(key: 'totp_secret_$authUserId');
+      }
+    }
+    return secret;
   }
 
   @override
@@ -1091,6 +1103,32 @@ class OneAuth implements OneAuthInterface {
     }
     final navigator = Navigator.of(context);
 
+    // Check if device is already enrolled and active
+    bool isAlreadyValid = false;
+    try {
+      final status = await checkEnrollmentStatus();
+      if (status['valid'] == true) {
+        isAlreadyValid = true;
+      }
+    } catch (e) {
+      debugPrint('OneAuth: Error checking enrollment status before flow: $e');
+    }
+
+    if (!context.mounted) return;
+
+    if (isAlreadyValid) {
+      await navigator.push(
+        MaterialPageRoute(
+          builder: (_) => OneAuthStatusScreen(
+            user: user,
+            currentStep: 3,
+            onComplete: () {},
+          ),
+        ),
+      );
+      return;
+    }
+
     await navigator.push(
       MaterialPageRoute(
         builder: (_) => OneAuthSetupScreen(
@@ -1182,6 +1220,13 @@ class OneAuth implements OneAuthInterface {
         queryParameters: {'customerUniqueKey': customerUniqueKey},
         options: await _getDeviceSignatureOptions(),
       );
+      final data = response.data;
+      if (data != null && data is Map) {
+        final nonce = data['nonceBase64'] ?? data['data']?['nonceBase64'] ?? data['nonce_base64'];
+        if (nonce != null && nonce is String && nonce.isNotEmpty) {
+          _nonceBase64 = nonce;
+        }
+      }
       return Map<String, dynamic>.from(response.data);
     } on DioException catch (e) {
       final msg = _extractDioErrorMessage(e, 'Failed to initiate auth type change');
