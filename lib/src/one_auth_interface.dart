@@ -92,8 +92,8 @@ abstract class OneAuthInterface {
     Map<String, dynamic>? transactionRequest,
   });
 
-  /// Checks the enrollment status of the device.
-  Future<Map<String, dynamic>> checkEnrollmentStatus();
+  /// Checks the enrollment status of the device, optionally validating against [userId].
+  Future<Map<String, dynamic>> checkEnrollmentStatus([String? userId]);
 
   /// Verifies selected number matching code, push, or biometric setup during enrollment.
   Future<Map<String, dynamic>> verifyNumberMatching({

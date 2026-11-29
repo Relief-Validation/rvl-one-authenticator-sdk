@@ -873,13 +873,25 @@ class OneAuth implements OneAuthInterface {
   }
 
   @override
-  Future<Map<String, dynamic>> checkEnrollmentStatus() async {
-    _ensureInitialized();
+  Future<Map<String, dynamic>> checkEnrollmentStatus([String? userId]) async {
+    if (!_isInitialized) {
+      try {
+        await initialize();
+      } catch (_) {
+        _isInitialized = true;
+      }
+    }
     final certificateSerial = await _secureStorage.read(key: 'certificate_serial');
 
     if (certificateSerial == null) {
       debugPrint('OneAuth: No certificate serial found locally.');
       return {'valid': false, 'reason': 'CERTIFICATE_NOT_FOUND'};
+    }
+
+    final boundUserId = await _secureStorage.read(key: 'authenticatorUserId') ?? _authenticatorUserId;
+    if (userId != null && userId.isNotEmpty && boundUserId != null && boundUserId.isNotEmpty && boundUserId != userId) {
+      debugPrint('OneAuth: Enrollment user mismatch. Bound user: $boundUserId, requested user: $userId');
+      return {'valid': false, 'reason': 'USER_MISMATCH'};
     }
 
     debugPrint('OneAuth: Checking enrollment status for serial: $certificateSerial');
@@ -1047,6 +1059,23 @@ class OneAuth implements OneAuthInterface {
     }
     final navigator = Navigator.of(context);
 
+    final customerKey = transactionRequest?['customerUniqueKey']?.toString();
+    if (customerKey != null && customerKey.isNotEmpty) {
+      try {
+        final status = await checkEnrollmentStatus(customerKey);
+        if (status['reason'] == 'USER_MISMATCH') {
+          if (context.mounted) {
+            OneAuthSnackBar.show(
+              context,
+              message: 'This device is already bound to a different account.',
+              isError: true,
+            );
+          }
+          return false;
+        }
+      } catch (_) {}
+    }
+
     if (authType == 'PIN' || authType == 'TOTP') {
       return navigator.push<bool>(
         MaterialPageRoute(
@@ -1106,9 +1135,18 @@ class OneAuth implements OneAuthInterface {
     // Check if device is already enrolled and active
     bool isAlreadyValid = false;
     try {
-      final status = await checkEnrollmentStatus();
+      final status = await checkEnrollmentStatus(user.id);
       if (status['valid'] == true) {
         isAlreadyValid = true;
+      } else if (status['reason'] == 'USER_MISMATCH') {
+        if (context.mounted) {
+          OneAuthSnackBar.show(
+            context,
+            message: 'This device is already bound to a different account.',
+            isError: true,
+          );
+        }
+        return;
       }
     } catch (e) {
       debugPrint('OneAuth: Error checking enrollment status before flow: $e');
@@ -1437,7 +1475,17 @@ class OneAuth implements OneAuthInterface {
     }
 
     try {
-      final status = await checkEnrollmentStatus();
+      final status = await checkEnrollmentStatus(user.id);
+      if (status['reason'] == 'USER_MISMATCH') {
+        if (context.mounted) {
+          OneAuthSnackBar.show(
+            context,
+            message: 'This device is already bound to a different account.',
+            isError: true,
+          );
+        }
+        return;
+      }
       if (status['valid'] != true) {
         if (context.mounted) {
           OneAuthSnackBar.show(
