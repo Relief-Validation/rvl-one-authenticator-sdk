@@ -85,7 +85,83 @@ class OneAuth implements OneAuthInterface {
 
   @override
   Future<void> requestNotificationPermission() async {
+    await Permission.notification.request();
     await _pushManager.requestNotificationPermission();
+  }
+
+  @override
+  Future<bool> ensureNotificationPermission([BuildContext? context]) async {
+    final status = await Permission.notification.status;
+    if (status.isGranted) {
+      await _pushManager.requestNotificationPermission();
+      return true;
+    }
+
+    if (status.isPermanentlyDenied) {
+      if (context != null && context.mounted) {
+        final bool? openSettings = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Notifications Required'),
+            content: const Text(
+              'Push notification permissions are required to receive transaction approvals and security alerts. Please enable notifications in App Settings.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Open Settings'),
+              ),
+            ],
+          ),
+        );
+
+        if (openSettings == true) {
+          await openAppSettings();
+        }
+      } else {
+        await openAppSettings();
+      }
+      return false;
+    }
+
+    // Attempt requesting via OS popup
+    final reqRes = await Permission.notification.request();
+    if (reqRes.isGranted) {
+      await _pushManager.requestNotificationPermission();
+      return true;
+    }
+
+    if (reqRes.isPermanentlyDenied && context != null && context.mounted) {
+      final bool? openSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Notifications Required'),
+          content: const Text(
+            'Push notification permissions are required to receive transaction authorizations. Please enable notifications in App Settings.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Open Settings'),
+            ),
+          ],
+        ),
+      );
+
+      if (openSettings == true) {
+        await openAppSettings();
+      }
+    }
+
+    return false;
   }
 
   @override
@@ -1089,6 +1165,8 @@ class OneAuth implements OneAuthInterface {
         ),
       );
     } else if (authType == 'NUMBER_MATCHING' || authType == 'PUSH') {
+      await ensureNotificationPermission(context);
+      if (!context.mounted) return false;
       return navigator.push<bool>(
         MaterialPageRoute(
           builder: (_) => OneAuthPushVerificationScreen(

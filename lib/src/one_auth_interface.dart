@@ -21,6 +21,9 @@ abstract class OneAuthInterface {
   /// Requests runtime notification permission for push notifications.
   Future<void> requestNotificationPermission();
 
+  /// Ensures notification permission is granted, showing a settings prompt dialog if revoked or permanently denied.
+  Future<bool> ensureNotificationPermission([BuildContext? context]);
+
   /// Emits a challenge payload to listening UI components.
   void notifyChallengeReceived(Map<String, dynamic> data);
 

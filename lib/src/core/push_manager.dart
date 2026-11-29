@@ -249,10 +249,7 @@ class OneAuthPushManager {
         );
       }
 
-      // 2. Request Android 13+ OS runtime notification permission
-      await Permission.notification.request();
-
-      // 3. Request FCM messaging permission
+      // 2. Request FCM messaging permission
       final settings = await _fcm.requestPermission(
         alert: true,
         badge: true,
