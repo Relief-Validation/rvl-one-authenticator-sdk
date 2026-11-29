@@ -16,6 +16,7 @@ class OneAuthTotpSetupScreen extends StatefulWidget {
   final String? sessionToken;
   final String? nonceBase64;
   final bool isVerification;
+  final String? totpSecret;
   final String title;
   final String subtitle;
   final Function? onComplete;
@@ -27,6 +28,7 @@ class OneAuthTotpSetupScreen extends StatefulWidget {
     this.csrPem,
     this.sessionToken,
     this.nonceBase64,
+    this.totpSecret,
     this.isVerification = false,
     this.title = 'TOTP Verification',
     this.subtitle = 'Enter the 6-digit code from your authenticator app to link your account.',
@@ -83,8 +85,15 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
       if (!mounted) return;
 
       try {
-        // 1. Try reading stored secret from secure storage (e.g. for verifying current TOTP)
-        String? secret = await OneAuth().getTotpSecret(widget.user.id);
+        String? secret;
+        if (widget.totpSecret != null && widget.totpSecret!.isNotEmpty) {
+          secret = widget.totpSecret;
+          await OneAuth().setTotpSecret(widget.user.id, secret!);
+          debugPrint('OneAuth TOTP: Used provided totpSecret and updated secure storage: $secret');
+        } else {
+          // 1. Try reading stored secret from secure storage (e.g. for verifying current TOTP)
+          secret = await OneAuth().getTotpSecret(widget.user.id);
+        }
 
         // 2. If no stored secret exists in secure storage, derive from earlier nonceBase64
         if (secret == null || secret.isEmpty) {

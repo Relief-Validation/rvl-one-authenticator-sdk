@@ -1420,7 +1420,13 @@ class OneAuth implements OneAuthInterface {
         data: payload,
         options: await _getDeviceSignatureOptions(sessionToken),
       );
-      return Map<String, dynamic>.from(response.data);
+      final data = Map<String, dynamic>.from(response.data);
+      final newSecret = data['totpSecret'] ?? data['totp_secret'] ?? data['data']?['totpSecret'];
+      if (newSecret != null && newSecret is String && newSecret.isNotEmpty) {
+        await setTotpSecret(customerUniqueKey, newSecret);
+        debugPrint('OneAuth: Saved new TOTP secret ($newSecret) from choose_type to secure storage.');
+      }
+      return data;
     } on DioException catch (e) {
       final msg = _extractDioErrorMessage(e, 'Failed to choose auth type');
       debugPrint('OneAuth: Error in choose_type: $msg');

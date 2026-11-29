@@ -289,6 +289,7 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
     String? pinCode;
     String? totpCode;
     String? userResponse;
+    String? serverTotpSecret;
 
     // Step 1: Call choose_type API for the selected new authentication type
     try {
@@ -301,6 +302,7 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
       if (chooseRes['sessionToken'] != null && chooseRes['sessionToken'] is String) {
         _sessionToken = chooseRes['sessionToken'] as String;
       }
+      serverTotpSecret = chooseRes['totpSecret'] ?? chooseRes['totp_secret'] ?? chooseRes['data']?['totpSecret'];
     } catch (e) {
       debugPrint('OneAuth: choose_type note: $e');
     }
@@ -321,6 +323,7 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
           builder: (context) => OneAuthTotpSetupScreen(
             user: widget.user,
             sessionToken: _sessionToken,
+            totpSecret: serverTotpSecret,
             title: 'Set Up TOTP Authenticator',
             subtitle: 'Enter the 6-digit TOTP code from your authenticator app to activate TOTP.',
             onCompleteCode: (code) {
