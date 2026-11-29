@@ -45,7 +45,7 @@ dependencies:
    one_auth:
       git:
          url: https://github.com/Relief-Validation/rvl-one-authenticator-sdk.git
-         ref: v0.11.0
+         ref: v0.12.0
 ```
 
 ### Via Local Path (Monorepo)
@@ -186,7 +186,7 @@ When a transaction or authentication challenge is triggered, a high-importance h
 
 ## Integration Overview
 
-The SDK does not call the bank's Core Banking System (CBS) itself. The **bank's backend (CBS)** issues the client token and creates the transaction challenge. The **host app** calls those bank APIs and then **passes the returned data to the SDK**. The sample banking app follows exactly this pattern:
+The SDK does not call the bank's Core Banking System (CBS) itself. The **bank's backend (CBS)** issues the client token and creates the transaction challenge. The **host/bank app** calls those bank APIs and then **passes the returned data to the SDK**. The sample banking app follows exactly this pattern:
 
 1. **Get a client token from the bank backend (CBS)**, required by every SDK flow, and pass it to the SDK.
 2. **Enroll the user's device** once with `startEnrollmentFlow` (e.g. from a "One Authenticator" quick link on the home screen).
@@ -196,11 +196,11 @@ The SDK does not call the bank's Core Banking System (CBS) itself. The **bank's 
 | :--- | :--- |
 | Issue client token (`getClientToken`) | Bank backend (CBS) |
 | Create transaction challenge (`initChallenge`) | Bank backend (CBS) |
-| Call the bank APIs and hand data to the SDK | Host app |
+| Call the bank APIs and hand data to the SDK | Host/bank app |
 | Enrollment UI, device keys, MFA, hardware signing | OneAuth SDK |
 
 ```text
-Host App                 Bank Backend (CBS)              OneAuth SDK
+Host/bank App                 Bank Backend (CBS)              OneAuth SDK
 ────────                 ──────────────────              ───────────
 Home Screen
 getClientToken() ───────► returns client token
@@ -769,7 +769,7 @@ OneAuthSnackBar.show(
 
 ## Session Management (`clearSession`)
 
-When a user logs out of your host application, call `clearSession()` to reset active in-memory session tokens, the authenticator user ID, and temporary enrollment/transaction state, and notify listeners on `onClientStatusChanged`:
+When a user logs out of your host/bank application, call `clearSession()` to reset active in-memory session tokens, the authenticator user ID, and temporary enrollment/transaction state, and notify listeners on `onClientStatusChanged`:
 
 ```dart
 OneAuth().clearSession();

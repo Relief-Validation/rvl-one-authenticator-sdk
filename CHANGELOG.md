@@ -1,3 +1,12 @@
+## 0.12.0
+
+* Preserved device binding on logout (`clearSession()`) and added account mismatch validation in `OneAuth`.
+* Added explicit notification permission request method (`requestNotificationPermission`) in `OneAuth` and `PushManager`.
+* Added deterministic notification IDs and updated notification permissions and foreground push handling in `PushManager`.
+* Exposed `nonceBase64` on `OneAuth` / `OneAuthInterface` and updated TOTP secret generation.
+* Updated enrollment status flow with `isAlreadyValid` check across enrollment, PIN verification, and TOTP setup screens.
+* Updated `README.md` with Android notification icon drawable requirements, host/bank app wording, and version reference.
+
 ## 0.11.0
 
 * Added `clearSession()` method to `OneAuth` / `OneAuthInterface` to clear active session tokens, authenticator user ID, and temporary state during logout.
