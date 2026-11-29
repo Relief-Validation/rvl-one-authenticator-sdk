@@ -1,3 +1,8 @@
+## 0.12.2
+
+* Updated notification permission handling.
+* Updated `README.md` version reference to `v0.12.2`.
+
 ## 0.12.1
 
 * Passed and saved TOTP secret from the `choose_type` API response in the change TOTP setup flow.
