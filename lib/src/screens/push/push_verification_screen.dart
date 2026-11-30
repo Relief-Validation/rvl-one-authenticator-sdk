@@ -371,8 +371,8 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
                                         children: [
                                           GestureDetector(
                                             onTap: () {
-                                              OneAuthSnackBar.show(context, message: 'Push Verification Denied.', isError: true);
-                                              _notifyComplete(false);
+                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                              // _notifyComplete(false); // this is not allow
                                             },
                                             child: Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -392,7 +392,10 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
                                           ),
                                           const SizedBox(width: 8),
                                           GestureDetector(
-                                            onTap: () => _handleVerificationSuccess(),
+                                            // onTap: () => _handleVerificationSuccess(), // this is not allow
+                                            onTap: () {
+                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                            },
                                             child: Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                               decoration: BoxDecoration(

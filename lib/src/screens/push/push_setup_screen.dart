@@ -354,8 +354,8 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
                                         children: [
                                           GestureDetector(
                                             onTap: () {
-                                              OneAuthSnackBar.show(context, message: 'Push Approval Denied.', isError: true);
-                                              _notifyComplete('false');
+                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                              // _notifyComplete('false'); // this is not allow
                                             },
                                             child: Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -376,8 +376,8 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
                                           const SizedBox(width: 8),
                                           GestureDetector(
                                             onTap: () {
-                                              OneAuthSnackBar.show(context, message: 'Push Approval Verified!');
-                                              _notifyComplete('true');
+                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                              // _notifyComplete('true'); // this is not allow
                                             },
                                             child: Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

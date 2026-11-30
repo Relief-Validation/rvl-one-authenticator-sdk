@@ -1599,9 +1599,7 @@ class OneAuth implements OneAuthInterface {
         builder: (_) => OneAuthChangeAuthTypeScreen(
           user: user,
           onComplete: () {
-            if (navigator.canPop()) {
-              navigator.pop();
-            }
+            navigator.popUntil((route) => route.isFirst);
             if (onSuccess != null) {
               onSuccess();
             } else if (context.mounted) {
