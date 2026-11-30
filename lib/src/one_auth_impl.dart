@@ -1610,16 +1610,21 @@ class OneAuth implements OneAuthInterface {
       MaterialPageRoute(
         builder: (_) => OneAuthChangeAuthTypeScreen(
           user: user,
-          onComplete: () {
+          onComplete: ([dynamic msg]) {
             navigator.popUntil((route) => route.isFirst);
-            if (onSuccess != null) {
-              onSuccess();
-            } else if (context.mounted) {
-              OneAuthSnackBar.show(
-                context,
-                message: 'Authentication type updated successfully!',
-              );
-            }
+            Future.microtask(() {
+              final String successMsg = (msg != null && msg.toString().isNotEmpty)
+                  ? msg.toString()
+                  : 'Authentication type updated successfully!';
+              if (onSuccess != null) {
+                onSuccess();
+              } else if (context.mounted) {
+                OneAuthSnackBar.show(
+                  context,
+                  message: successMsg,
+                );
+              }
+            });
           },
         ),
       ),

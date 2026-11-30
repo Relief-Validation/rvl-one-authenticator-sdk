@@ -34,26 +34,25 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
 
   bool _isSubmitting = false;
   bool _isVerifying = false;
+  bool _hasCompleted = false;
   String? _messageId;
   List<String> _numberChoices = ['108', '042', '085'];
   StreamSubscription? _pushSubscription;
 
   void _notifyComplete(dynamic result) {
+    if (_hasCompleted) return;
+    _hasCompleted = true;
+    _pushSubscription?.cancel();
+    _pushSubscription = null;
+
     final callback = widget.onComplete;
-    if (callback is void Function(dynamic)) {
-      callback(result);
-    } else if (callback is void Function(bool)) {
-      final boolVal = result == true || result == 'true';
-      callback(boolVal);
-    } else if (callback is void Function()) {
-      callback();
-    } else {
+    if (callback != null) {
       try {
         Function.apply(callback, [result]);
       } catch (_) {
-        if (callback is void Function()) {
-          callback();
-        }
+        try {
+          Function.apply(callback, []);
+        } catch (_) {}
       }
     }
   }

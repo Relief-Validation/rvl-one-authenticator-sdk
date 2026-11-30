@@ -50,6 +50,68 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
     _initializeFlow();
   }
 
+  bool _hasCompleted = false;
+
+  String _getDisplayNameForCode(String code) {
+    for (final authType in _authTypes) {
+      if (authType.code.toUpperCase() == code.toUpperCase() && authType.name.isNotEmpty) {
+        return authType.name;
+      }
+    }
+    switch (code.toUpperCase()) {
+      case 'NUMBER_MATCHING':
+        return 'Number Matching';
+      case 'PUSH':
+        return 'Push Notification';
+      case 'PIN':
+        return 'PIN';
+      case 'TOTP':
+        return 'TOTP Authenticator';
+      case 'BIOMETRIC':
+        return 'Biometric';
+      default:
+        return code;
+    }
+  }
+
+  String _formatSuccessMessage(String rawMsg, String targetCode) {
+    String msg = rawMsg;
+    for (final authType in _authTypes) {
+      if (authType.code.isNotEmpty && authType.name.isNotEmpty) {
+        msg = msg.replaceAll(authType.code, authType.name);
+      }
+    }
+    msg = msg.replaceAll('NUMBER_MATCHING', 'Number Matching');
+    msg = msg.replaceAll('PUSH', 'Push Notification');
+    msg = msg.replaceAll('TOTP', 'TOTP Authenticator');
+    msg = msg.replaceAll('BIOMETRIC', 'Biometric');
+    return msg;
+  }
+
+  void _notifyComplete([dynamic msg]) {
+    if (_hasCompleted) return;
+    _hasCompleted = true;
+
+    try {
+      final callback = widget.onComplete;
+      if (callback != null) {
+        try {
+          Function.apply(callback, [msg]);
+        } catch (_) {
+          try {
+            Function.apply(callback, []);
+          } catch (_) {}
+        }
+      } else {
+        if (mounted && Navigator.canPop(context)) {
+          Navigator.popUntil(context, (route) => route.isFirst);
+        }
+      }
+    } catch (e) {
+      debugPrint('OneAuth: Error in _notifyComplete: $e');
+    }
+  }
+
   Future<void> _initializeFlow() async {
     await Future.wait([
       _fetchAuthenticationTypes(),
@@ -290,115 +352,121 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
 
   /// Confirmation of New Authentication Type
   Future<void> _confirmNewAuthType() async {
-    final targetType = _selectedModelCode!.toUpperCase();
-    String? pinCode;
-    String? totpCode;
-    String? userResponse;
-    String? serverTotpSecret;
-
-    // Step 1: Call choose_type API for the selected new authentication type
     try {
-      debugPrint('OneAuth Step 2a: Calling /choose_type for $targetType...');
-      final chooseRes = await OneAuth().chooseAuthType(
+      final targetType = _selectedModelCode!.toUpperCase();
+      String? pinCode;
+      String? totpCode;
+      String? userResponse;
+      String? serverTotpSecret;
+
+      // Step 1: Call choose_type API for the selected new authentication type
+      try {
+        debugPrint('OneAuth Step 2a: Calling /choose_type for $targetType...');
+        final chooseRes = await OneAuth().chooseAuthType(
+          sessionToken: _sessionToken ?? '',
+          customerUniqueKey: widget.user.id,
+          newAuthenticationType: _selectedModelCode!,
+        );
+        if (chooseRes['sessionToken'] != null && chooseRes['sessionToken'] is String) {
+          _sessionToken = chooseRes['sessionToken'] as String;
+        }
+        serverTotpSecret = chooseRes['totpSecret'] ?? chooseRes['totp_secret'] ?? chooseRes['data']?['totpSecret'];
+      } catch (e) {
+        debugPrint('OneAuth: choose_type note: $e');
+      }
+
+      // Step 2: Collect new credential / activation response
+      if (targetType == 'PIN') {
+        pinCode = await _promptPinSetupModal(
+          title: 'Set up your PIN',
+          subtitle: 'Create a 4 Digit pin',
+        );
+        if (pinCode == null || pinCode.isEmpty) return;
+      } else if (targetType == 'TOTP') {
+        debugPrint('OneAuth Step 2c: Passing sessionToken $_sessionToken to OneAuthTotpSetupScreen for TOTP setup');
+        if (!mounted) return;
+        final String? totp = await Navigator.push<String>(
+          context,
+          MaterialPageRoute(
+            builder: (context) => OneAuthTotpSetupScreen(
+              user: widget.user,
+              sessionToken: _sessionToken,
+              totpSecret: serverTotpSecret,
+              title: 'Set Up TOTP Authenticator',
+              subtitle: 'Enter the 6-digit TOTP code from your authenticator app to activate TOTP.',
+              onCompleteCode: (code) {
+                if (Navigator.canPop(context)) {
+                  Navigator.pop(context, code);
+                }
+              },
+            ),
+          ),
+        );
+        if (totp == null || totp.isEmpty) return;
+        totpCode = totp;
+      } else if (targetType == 'BIOMETRIC') {
+        final authenticated = await _localAuth.authenticate(
+          localizedReason: 'Please authenticate to activate biometric verification for OneAuth',
+          options: const AuthenticationOptions(stickyAuth: true, biometricOnly: true),
+        );
+        if (!authenticated) {
+          if (mounted) {
+            OneAuthSnackBar.show(
+              context,
+              message: 'Biometric authentication cancelled.',
+              isError: true,
+            );
+          }
+          return;
+        }
+        userResponse = 'true';
+      } else if (targetType.contains('PUSH') || targetType.contains('NUMBER') || targetType.contains('MATCH')) {
+        if (!mounted) return;
+
+        final isMatching = targetType.contains('NUMBER') || targetType.contains('MATCH');
+        final dynamic response = await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => OneAuthPushSetupScreen(
+              user: widget.user,
+              sessionToken: _sessionToken,
+              type: isMatching ? PushSetupType.matching : PushSetupType.approval,
+              onComplete: (res) {
+                if (Navigator.canPop(context)) {
+                  Navigator.pop(context, res);
+                }
+              },
+            ),
+          ),
+        );
+
+        if (response == null || response == false || response == 'false') return;
+        userResponse = response.toString();
+      }
+
+      // Step 4: Call change_confirm API
+      debugPrint('OneAuth Step 2d: Calling /change_confirm for $targetType...');
+
+      final res = await OneAuth().confirmAuthTypeChange(
         sessionToken: _sessionToken ?? '',
         customerUniqueKey: widget.user.id,
-        newAuthenticationType: _selectedModelCode!,
+        preferredAuthenticationType: _selectedModelCode!,
+        pinCode: pinCode,
+        totpCode: totpCode,
+        userResponse: userResponse,
       );
-      if (chooseRes['sessionToken'] != null && chooseRes['sessionToken'] is String) {
-        _sessionToken = chooseRes['sessionToken'] as String;
+
+      if (mounted) {
+        final displayName = _getDisplayNameForCode(_selectedModelCode!);
+        final rawMsg = res['message'] ?? 'Authentication type updated to $displayName successfully!';
+        final successMsg = _formatSuccessMessage(rawMsg, _selectedModelCode!);
+        _notifyComplete(successMsg);
       }
-      serverTotpSecret = chooseRes['totpSecret'] ?? chooseRes['totp_secret'] ?? chooseRes['data']?['totpSecret'];
     } catch (e) {
-      debugPrint('OneAuth: choose_type note: $e');
-    }
-
-    // Step 2: Collect new credential / activation response
-    if (targetType == 'PIN') {
-      pinCode = await _promptPinSetupModal(
-        title: 'Set up your PIN',
-        subtitle: 'Create a 4 Digit pin',
-      );
-      if (pinCode == null || pinCode.isEmpty) return;
-    } else if (targetType == 'TOTP') {
-      debugPrint('OneAuth Step 2c: Passing sessionToken $_sessionToken to OneAuthTotpSetupScreen for TOTP setup');
-      if (!mounted) return;
-      final String? totp = await Navigator.push<String>(
-        context,
-        MaterialPageRoute(
-          builder: (context) => OneAuthTotpSetupScreen(
-            user: widget.user,
-            sessionToken: _sessionToken,
-            totpSecret: serverTotpSecret,
-            title: 'Set Up TOTP Authenticator',
-            subtitle: 'Enter the 6-digit TOTP code from your authenticator app to activate TOTP.',
-            onCompleteCode: (code) {
-              Navigator.pop(context, code);
-            },
-          ),
-        ),
-      );
-      if (totp == null || totp.isEmpty) return;
-      totpCode = totp;
-    } else if (targetType == 'BIOMETRIC') {
-      final authenticated = await _localAuth.authenticate(
-        localizedReason: 'Please authenticate to activate biometric verification for OneAuth',
-        options: const AuthenticationOptions(stickyAuth: true, biometricOnly: true),
-      );
-      if (!authenticated) {
-        if (mounted) {
-          OneAuthSnackBar.show(
-            context,
-            message: 'Biometric authentication cancelled.',
-            isError: true,
-          );
-        }
-        return;
-      }
-      userResponse = 'true';
-    } else if (targetType.contains('PUSH') || targetType.contains('NUMBER') || targetType.contains('MATCH')) {
-      if (!mounted) return;
-
-      final isMatching = targetType.contains('NUMBER') || targetType.contains('MATCH');
-      final String? response = await Navigator.push<String>(
-        context,
-        MaterialPageRoute(
-          builder: (context) => OneAuthPushSetupScreen(
-            user: widget.user,
-            sessionToken: _sessionToken,
-            type: isMatching ? PushSetupType.matching : PushSetupType.approval,
-            onComplete: (res) {
-              Navigator.pop(context, res?.toString());
-            },
-          ),
-        ),
-      );
-
-      if (response == null || response.isEmpty) return;
-      userResponse = response;
-    }
-
-    // Step 4: Call change_confirm API
-    debugPrint('OneAuth Step 2d: Calling /change_confirm for $targetType...');
-
-    final res = await OneAuth().confirmAuthTypeChange(
-      sessionToken: _sessionToken ?? '',
-      customerUniqueKey: widget.user.id,
-      preferredAuthenticationType: _selectedModelCode!,
-      pinCode: pinCode,
-      totpCode: totpCode,
-      userResponse: userResponse,
-    );
-
-    if (mounted) {
-      OneAuthSnackBar.show(
-        context,
-        message: res['message'] ?? 'Authentication type updated to ${_selectedModelCode!} successfully!',
-      );
-
-      if (widget.onComplete != null) {
-        widget.onComplete!();
-      } else {
-        Navigator.pop(context);
+      debugPrint('OneAuth: Error in _confirmNewAuthType: $e');
+      if (mounted) {
+        final errorMsg = e is OneAuthException ? e.message : 'Failed to confirm authentication type: $e';
+        OneAuthSnackBar.show(context, message: errorMsg, isError: true);
       }
     }
   }
