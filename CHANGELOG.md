@@ -1,3 +1,8 @@
+## 0.12.7
+
+* Updated auth type change flow and completion callbacks.
+* Updated `README.md` version reference to `v0.12.7`.
+
 ## 0.12.6
 
 * Reused existing CSR and keypair during enrollment and added clear CSR data support.
