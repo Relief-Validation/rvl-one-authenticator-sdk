@@ -166,12 +166,28 @@ class OneAuthCsrManager {
     required String challenge,
     required String identity,
     required String deviceUuid,
+    bool forceNewKey = false,
   }) async {
+    if (!forceNewKey) {
+      final existing = await getStoredCsr();
+      if (existing != null && existing.csrPem.isNotEmpty) {
+        debugPrint('OneAuthCsrManager: Reusing existing CSR and keypair.');
+        return existing;
+      }
+    }
 
     return await generateAndStoreCsr(
       challenge: challenge,
       identity: identity,
       deviceUuid: deviceUuid,
     );
+  }
+
+  /// Clears stored CSR data from secure storage so a fresh keypair can be generated upon re-enrollment.
+  Future<void> clearCsrData() async {
+    await _secureStorage.delete(key: _csrKey);
+    await _secureStorage.delete(key: _publicKeyKey);
+    await _secureStorage.delete(key: _attestationKey);
+    debugPrint('OneAuthCsrManager: Cleared CSR and public key data.');
   }
 }

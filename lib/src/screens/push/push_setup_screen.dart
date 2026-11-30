@@ -139,6 +139,12 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
     setState(() => _isSubmitting = true);
 
     try {
+      final cert = await OneAuth().getCertificate();
+      if (cert != null && cert.isNotEmpty) {
+        debugPrint('OneAuth: Device is already enrolled. Skipping CSR re-submission.');
+        return;
+      }
+
       final newAuthType = widget.type == PushSetupType.matching ? 'NUMBER_MATCHING' : 'PUSH';
 
       if (widget.sessionToken == null || widget.sessionToken!.isEmpty) {

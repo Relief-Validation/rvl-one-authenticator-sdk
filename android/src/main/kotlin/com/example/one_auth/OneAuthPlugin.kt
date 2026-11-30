@@ -24,11 +24,13 @@ import org.bouncycastle.pkcs.PKCS10CertificationRequest
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder
 import java.io.OutputStream
 import java.io.StringWriter
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
 import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
@@ -125,26 +127,51 @@ class OneAuthPlugin: FlutterPlugin, MethodCallHandler {
     val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
     keyStore.load(null)
 
+    val keyPair: KeyPair
+    val certChainBase64: List<String>
+
     if (keyStore.containsAlias(KEY_ALIAS)) {
-      keyStore.deleteEntry(KEY_ALIAS)
-    }
+      val existingPrivate = keyStore.getKey(KEY_ALIAS, null) as? PrivateKey
+      val existingCert = keyStore.getCertificate(KEY_ALIAS)
+      val existingPublic = existingCert?.publicKey
 
-    val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
-    val spec = KeyGenParameterSpec.Builder(
-      KEY_ALIAS,
-      KeyProperties.PURPOSE_SIGN
-    )
-      .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-      .setDigests(KeyProperties.DIGEST_SHA256)
-      .setAttestationChallenge(Base64.decode(challenge, Base64.NO_WRAP))
-      .build()
+      if (existingPrivate != null && existingPublic != null) {
+        Log.d("OneAuthPlugin", "Using existing Android KeyStore keypair for alias: $KEY_ALIAS")
+        keyPair = KeyPair(existingPublic, existingPrivate)
+        val chain = keyStore.getCertificateChain(KEY_ALIAS) ?: arrayOf()
+        certChainBase64 = chain.map { cert -> Base64.encodeToString(cert.encoded, Base64.NO_WRAP) }
+      } else {
+        keyStore.deleteEntry(KEY_ALIAS)
+        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+          KEY_ALIAS,
+          KeyProperties.PURPOSE_SIGN
+        )
+          .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+          .setDigests(KeyProperties.DIGEST_SHA256)
+          .setAttestationChallenge(Base64.decode(challenge, Base64.NO_WRAP))
+          .build()
 
-    kpg.initialize(spec)
-    val keyPair = kpg.generateKeyPair()
+        kpg.initialize(spec)
+        keyPair = kpg.generateKeyPair()
+        val chain = keyStore.getCertificateChain(KEY_ALIAS) ?: arrayOf()
+        certChainBase64 = chain.map { cert -> Base64.encodeToString(cert.encoded, Base64.NO_WRAP) }
+      }
+    } else {
+      val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
+      val spec = KeyGenParameterSpec.Builder(
+        KEY_ALIAS,
+        KeyProperties.PURPOSE_SIGN
+      )
+        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+        .setDigests(KeyProperties.DIGEST_SHA256)
+        .setAttestationChallenge(Base64.decode(challenge, Base64.NO_WRAP))
+        .build()
 
-    val certificates = keyStore.getCertificateChain(KEY_ALIAS)
-    val certChainBase64 = certificates.map { cert ->
-      Base64.encodeToString(cert.encoded, Base64.NO_WRAP)
+      kpg.initialize(spec)
+      keyPair = kpg.generateKeyPair()
+      val chain = keyStore.getCertificateChain(KEY_ALIAS) ?: arrayOf()
+      certChainBase64 = chain.map { cert -> Base64.encodeToString(cert.encoded, Base64.NO_WRAP) }
     }
 
     val privateKey = keyPair.private
