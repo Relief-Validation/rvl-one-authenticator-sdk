@@ -338,14 +338,7 @@ class OneAuthPushManager {
       // 3. Register Top-Level Background Handler
       FirebaseMessaging.onBackgroundMessage(_oneAuthBackgroundMessageHandler);
 
-      // 4. Request/check notification runtime permission on init
-      try {
-        await requestNotificationPermission();
-      } catch (e) {
-        debugPrint('OneAuth SDK: Note requesting permission during FCM init: $e');
-      }
-
-      // 5. Sync FCM Token with OneAuth Server
+      // 4. Sync FCM Token with OneAuth Server
       await syncFcmToken(dioClient);
 
       // 5. Auto-sync on Token Refresh
