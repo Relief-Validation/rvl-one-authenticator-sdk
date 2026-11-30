@@ -1,3 +1,8 @@
+## 0.12.3
+
+* Updated auth type change navigation and push approval actions.
+* Updated `README.md` version reference to `v0.12.3`.
+
 ## 0.12.2
 
 * Updated notification permission handling.

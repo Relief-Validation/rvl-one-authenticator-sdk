@@ -45,7 +45,7 @@ dependencies:
    one_auth:
       git:
          url: https://github.com/Relief-Validation/rvl-one-authenticator-sdk.git
-         ref: v0.12.2
+         ref: v0.12.3
 ```
 
 ### Via Local Path (Monorepo)
