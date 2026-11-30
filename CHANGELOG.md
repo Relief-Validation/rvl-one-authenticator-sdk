@@ -1,3 +1,8 @@
+## 0.12.4
+
+* Added notification icon fallback and requested notification permission on initialization.
+* Updated `README.md` version reference to `v0.12.4`.
+
 ## 0.12.3
 
 * Updated auth type change navigation and push approval actions.
