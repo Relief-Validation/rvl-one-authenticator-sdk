@@ -165,7 +165,7 @@ int _getChallengeNotificationId(Map<String, dynamic> data) {
 
 /// Builds the platform notification details for a challenge push, reusing the
 /// shared high-importance channel and YES/NO actions when applicable.
-NotificationDetails _buildChallengeNotificationDetails(Map<String, dynamic> data) {
+NotificationDetails _buildChallengeNotificationDetails(Map<String, dynamic> data, {String icon = 'ic_one_auth_notification'}) {
   return NotificationDetails(
     android: AndroidNotificationDetails(
       _highImportanceChannel.id,
@@ -173,11 +173,43 @@ NotificationDetails _buildChallengeNotificationDetails(Map<String, dynamic> data
       channelDescription: _highImportanceChannel.description,
       importance: Importance.max,
       priority: Priority.high,
-      icon: 'ic_one_auth_notification',
+      icon: icon,
       color: const Color(0xFF0D2842),
       actions: _isPushApproval(data) ? _pushApprovalActions : null,
     ),
   );
+}
+
+/// Safely displays a local notification with fallback to @mipmap/ic_launcher
+/// if custom ic_one_auth_notification icon is missing in the integrating app.
+Future<void> _showNotificationWithFallback(
+  FlutterLocalNotificationsPlugin notificationsPlugin,
+  int id,
+  String title,
+  String body,
+  Map<String, dynamic> data,
+) async {
+  try {
+    await notificationsPlugin.show(
+      id,
+      title,
+      body,
+      _buildChallengeNotificationDetails(data, icon: 'ic_one_auth_notification'),
+      payload: jsonEncode(data),
+    );
+  } catch (e) {
+    try {
+      await notificationsPlugin.show(
+        id,
+        title,
+        body,
+        _buildChallengeNotificationDetails(data, icon: '@mipmap/ic_launcher'),
+        payload: jsonEncode(data),
+      );
+    } catch (err) {
+      debugPrint('OneAuth SDK: Local notification error: $err');
+    }
+  }
 }
 
 /// Top-level entry point required by flutter_local_notifications for handling
@@ -209,12 +241,12 @@ Future<void> _oneAuthBackgroundMessageHandler(RemoteMessage message) async {
       final title = message.data['title'] ?? 'OneAuth Challenge';
       final body = message.data['body'] ?? message.data['message'] ?? 'Approve login request?';
 
-      await localNotifications.show(
+      await _showNotificationWithFallback(
+        localNotifications,
         _getChallengeNotificationId(message.data),
         title,
         body,
-        _buildChallengeNotificationDetails(message.data),
-        payload: jsonEncode(message.data),
+        message.data,
       );
     } catch (e) {
       debugPrint('OneAuth SDK: Background Local Notification error: $e');
@@ -306,7 +338,14 @@ class OneAuthPushManager {
       // 3. Register Top-Level Background Handler
       FirebaseMessaging.onBackgroundMessage(_oneAuthBackgroundMessageHandler);
 
-      // 4. Sync FCM Token with OneAuth Server
+      // 4. Request/check notification runtime permission on init
+      try {
+        await requestNotificationPermission();
+      } catch (e) {
+        debugPrint('OneAuth SDK: Note requesting permission during FCM init: $e');
+      }
+
+      // 5. Sync FCM Token with OneAuth Server
       await syncFcmToken(dioClient);
 
       // 5. Auto-sync on Token Refresh
@@ -325,12 +364,12 @@ class OneAuthPushManager {
         final body = notification?.body ?? message.data['body'] ?? message.data['message'] ?? 'Approve login request?';
 
         try {
-          await _localNotifications.show(
+          await _showNotificationWithFallback(
+            _localNotifications,
             _getChallengeNotificationId(message.data),
             title,
             body,
-            _buildChallengeNotificationDetails(message.data),
-            payload: jsonEncode(message.data),
+            message.data,
           );
           debugPrint('OneAuth SDK: Local notification displayed for message ${message.messageId}.');
         } catch (e) {
