@@ -1,3 +1,8 @@
+## 0.12.6
+
+* Reused existing CSR and keypair during enrollment and added clear CSR data support.
+* Updated `README.md` version reference to `v0.12.6`.
+
 ## 0.12.5
 
 * Removed automatic notification permission request from FCM initialization and moved notification permission check to OneAuth flows.
