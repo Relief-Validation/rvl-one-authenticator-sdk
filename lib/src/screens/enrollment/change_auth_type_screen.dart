@@ -42,6 +42,11 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
     super.initState();
     _currentActiveModelCode = widget.user.preferredAuthenticationType;
     _selectedModelCode = null; // No pre-selection
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        OneAuth().ensureNotificationPermission(context);
+      }
+    });
     _initializeFlow();
   }
 

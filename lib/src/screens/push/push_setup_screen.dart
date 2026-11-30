@@ -120,6 +120,9 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        OneAuth().ensureNotificationPermission(context);
+      }
       _submitCsr();
     });
   }

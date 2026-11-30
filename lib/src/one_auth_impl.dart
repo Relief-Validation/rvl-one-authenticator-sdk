@@ -1210,6 +1210,12 @@ class OneAuth implements OneAuthInterface {
     }
     final navigator = Navigator.of(context);
 
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) {
+        ensureNotificationPermission(context);
+      }
+    });
+
     // Check if device is already enrolled and active
     bool isAlreadyValid = false;
     try {
@@ -1557,6 +1563,12 @@ class OneAuth implements OneAuthInterface {
     if (token != null && token.isNotEmpty) {
       setUserToken(token);
     }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) {
+        ensureNotificationPermission(context);
+      }
+    });
 
     try {
       final status = await checkEnrollmentStatus(user.id);

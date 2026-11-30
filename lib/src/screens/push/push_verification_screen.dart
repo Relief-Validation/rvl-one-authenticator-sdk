@@ -127,6 +127,12 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
         }
       }
     });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        OneAuth().ensureNotificationPermission(context);
+      }
+    });
   }
 
   void _updateNumberChoices(String codeStr) {
