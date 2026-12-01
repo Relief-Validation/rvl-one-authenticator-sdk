@@ -123,56 +123,36 @@ class OneAuthPlugin: FlutterPlugin, MethodCallHandler {
   }
 
   private fun generateCsrAndAttestation(challenge: String, identity: String, bankId: String, deviceUuid: String): Map<String, Any> {
-    Log.d("OneAuthPlugin", "Generating CSR for identity: $identity, bankId: $bankId, deviceUuid: $deviceUuid")
+    Log.d("OneAuthPlugin", "Generating fresh CSR & Key Attestation for identity: $identity, bankId: $bankId, deviceUuid: $deviceUuid")
     val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
     keyStore.load(null)
 
-    val keyPair: KeyPair
-    val certChainBase64: List<String>
-
+    // Delete any existing keypair so a fresh keypair & attestation chain is generated with the new challenge
     if (keyStore.containsAlias(KEY_ALIAS)) {
-      val existingPrivate = keyStore.getKey(KEY_ALIAS, null) as? PrivateKey
-      val existingCert = keyStore.getCertificate(KEY_ALIAS)
-      val existingPublic = existingCert?.publicKey
-
-      if (existingPrivate != null && existingPublic != null) {
-        Log.d("OneAuthPlugin", "Using existing Android KeyStore keypair for alias: $KEY_ALIAS")
-        keyPair = KeyPair(existingPublic, existingPrivate)
-        val chain = keyStore.getCertificateChain(KEY_ALIAS) ?: arrayOf()
-        certChainBase64 = chain.map { cert -> Base64.encodeToString(cert.encoded, Base64.NO_WRAP) }
-      } else {
-        keyStore.deleteEntry(KEY_ALIAS)
-        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-          KEY_ALIAS,
-          KeyProperties.PURPOSE_SIGN
-        )
-          .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-          .setDigests(KeyProperties.DIGEST_SHA256)
-          .setAttestationChallenge(Base64.decode(challenge, Base64.NO_WRAP))
-          .build()
-
-        kpg.initialize(spec)
-        keyPair = kpg.generateKeyPair()
-        val chain = keyStore.getCertificateChain(KEY_ALIAS) ?: arrayOf()
-        certChainBase64 = chain.map { cert -> Base64.encodeToString(cert.encoded, Base64.NO_WRAP) }
-      }
-    } else {
-      val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
-      val spec = KeyGenParameterSpec.Builder(
-        KEY_ALIAS,
-        KeyProperties.PURPOSE_SIGN
-      )
-        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-        .setDigests(KeyProperties.DIGEST_SHA256)
-        .setAttestationChallenge(Base64.decode(challenge, Base64.NO_WRAP))
-        .build()
-
-      kpg.initialize(spec)
-      keyPair = kpg.generateKeyPair()
-      val chain = keyStore.getCertificateChain(KEY_ALIAS) ?: arrayOf()
-      certChainBase64 = chain.map { cert -> Base64.encodeToString(cert.encoded, Base64.NO_WRAP) }
+      Log.d("OneAuthPlugin", "Deleting old KeyStore entry for alias $KEY_ALIAS to update attestation challenge")
+      keyStore.deleteEntry(KEY_ALIAS)
     }
+
+    val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
+    val challengeBytes = try {
+      Base64.decode(challenge, Base64.NO_WRAP)
+    } catch (e: Exception) {
+      challenge.toByteArray(Charsets.UTF_8)
+    }
+
+    val spec = KeyGenParameterSpec.Builder(
+      KEY_ALIAS,
+      KeyProperties.PURPOSE_SIGN
+    )
+      .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+      .setDigests(KeyProperties.DIGEST_SHA256)
+      .setAttestationChallenge(challengeBytes)
+      .build()
+
+    kpg.initialize(spec)
+    val keyPair = kpg.generateKeyPair()
+    val chain = keyStore.getCertificateChain(KEY_ALIAS) ?: arrayOf()
+    val certChainBase64 = chain.map { cert -> Base64.encodeToString(cert.encoded, Base64.NO_WRAP) }
 
     val privateKey = keyPair.private
     val publicKey = keyPair.public

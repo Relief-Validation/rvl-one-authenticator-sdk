@@ -110,7 +110,7 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
         if (isDenied) {
           final errorMessage = (serverMsg != null && serverMsg.isNotEmpty)
               ? serverMsg
-              : 'Push request denied.';
+              : 'Push request denied. Activation cancelled.';
           OneAuthSnackBar.show(context, message: errorMessage, isError: true);
           _notifyComplete(false);
           return;
@@ -188,10 +188,27 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
 
     try {
       debugPrint('OneAuth: User interacted ($choice)');
+      await OneAuth().verifyNumberMatching(
+        selectedNumber: choice.toString(),
+        messageId: _messageId,
+        preferredAuthenticationType: widget.type == PushSetupType.matching ? 'NUMBER_MATCHING' : 'PUSH',
+        userResponse: 'true',
+        sessionToken: widget.sessionToken,
+      );
+      if (mounted) {
+        OneAuthSnackBar.show(context, message: 'Push request approved successfully!');
+        _notifyComplete(true);
+      }
+    } catch (e) {
+      debugPrint('OneAuth PushSetup: Error during verification: $e');
+      if (mounted) {
+        final errorMsg = e is OneAuthException ? e.message : 'Verification failed: $e';
+        OneAuthSnackBar.show(context, message: errorMsg, isError: true);
+        _notifyComplete(false);
+      }
     } finally {
       if (mounted) {
         setState(() => _isVerifying = false);
-        _notifyComplete(choice);
       }
     }
   }

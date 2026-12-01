@@ -536,15 +536,15 @@ class OneAuth implements OneAuthInterface {
     final integrity = await getDeviceIntegrity();
     _validateIntegrity(integrity, 'CSR submission');
 
-    // Use provided fresh tokens, fall back to instance variables, or fetch a fresh enrollment nonce if missing
-    String? effectiveSessionToken = sessionToken ?? _sessionToken;
-    String? effectiveNonce = nonceBase64 ?? _nonceBase64;
+    // Fetch a fresh enrollment nonce to guarantee session freshness for CSR submission
+    String? effectiveSessionToken = sessionToken;
+    String? effectiveNonce = nonceBase64;
 
     if (effectiveSessionToken == null ||
         effectiveNonce == null ||
         effectiveSessionToken.isEmpty ||
         effectiveNonce.isEmpty) {
-      debugPrint('OneAuth: Session token or nonce missing. Fetching fresh enrollment nonce...');
+      debugPrint('OneAuth: Fetching fresh enrollment nonce...');
       final nonceData = await getEnrollmentNonce(user.id);
       effectiveSessionToken = nonceData['sessionToken'] ??
           nonceData['data']?['sessionToken'] ??
@@ -595,6 +595,7 @@ class OneAuth implements OneAuthInterface {
         challenge: effectiveNonce,
         identity: authenticatorUserId ?? '',
         deviceUuid: deviceUuid,
+        forceNewKey: true,
       );
 
       final payload = <String, dynamic>{
@@ -1539,29 +1540,88 @@ class OneAuth implements OneAuthInterface {
 
   String _extractDioErrorMessage(DioException e, String fallback) {
     final responseData = e.response?.data;
-    if (responseData is Map) {
-      final msg = responseData['message'] ?? responseData['error'] ?? responseData['reason'] ?? responseData['detail'];
-      if (msg != null && msg.toString().isNotEmpty) {
-        return msg.toString();
+    if (responseData != null) {
+      final msg = _formatApiErrorMessage(responseData, '');
+      if (msg.isNotEmpty) {
+        return msg;
       }
-    } else if (responseData is String && responseData.isNotEmpty) {
-      try {
-        final parsed = jsonDecode(responseData);
-        if (parsed is Map) {
-          final msg = parsed['message'] ?? parsed['error'] ?? parsed['reason'] ?? parsed['detail'];
-          if (msg != null && msg.toString().isNotEmpty) {
-            return msg.toString();
-          }
-        }
-      } catch (_) {}
     }
     if (e.message != null && e.message!.isNotEmpty) {
       return e.message!;
     }
     if (e.error != null && e.error.toString().isNotEmpty) {
-      return e.error.toString();
+      final errStr = e.error.toString();
+      return errStr.startsWith('Exception: ') ? errStr.substring(11) : errStr;
     }
     return fallback;
+  }
+
+  String _formatApiErrorMessage(dynamic data, [String? fallback]) {
+    Map<String, dynamic>? dataMap;
+
+    if (data is Map<String, dynamic>) {
+      dataMap = data;
+    } else if (data is Map) {
+      dataMap = Map<String, dynamic>.from(data);
+    } else if (data is String && data.trim().isNotEmpty) {
+      try {
+        final parsed = jsonDecode(data);
+        if (parsed is Map) {
+          dataMap = Map<String, dynamic>.from(parsed);
+        }
+      } catch (_) {}
+    }
+
+    if (dataMap != null) {
+      String? mainMsg = dataMap['message']?.toString() ??
+          dataMap['error']?.toString() ??
+          dataMap['reason']?.toString() ??
+          dataMap['detail']?.toString();
+
+      String? detailsMsg;
+      final detailsRaw = dataMap['details'];
+
+      if (detailsRaw != null) {
+        if (detailsRaw is Map) {
+          detailsMsg = detailsRaw['message']?.toString() ??
+              detailsRaw['error']?.toString() ??
+              detailsRaw['reason']?.toString() ??
+              detailsRaw['detail']?.toString();
+        } else if (detailsRaw is String && detailsRaw.trim().isNotEmpty) {
+          try {
+            final parsedDetails = jsonDecode(detailsRaw);
+            if (parsedDetails is Map) {
+              detailsMsg = parsedDetails['message']?.toString() ??
+                  parsedDetails['error']?.toString() ??
+                  parsedDetails['reason']?.toString() ??
+                  parsedDetails['detail']?.toString();
+            } else {
+              detailsMsg = detailsRaw;
+            }
+          } catch (_) {
+            detailsMsg = detailsRaw;
+          }
+        }
+      }
+
+      if (mainMsg != null && mainMsg.trim().isNotEmpty) {
+        final cleanMain = mainMsg.trim();
+        if (detailsMsg != null && detailsMsg.trim().isNotEmpty) {
+          final cleanDetails = detailsMsg.trim();
+          if (cleanDetails != cleanMain && !cleanMain.contains(cleanDetails)) {
+            final separator = cleanMain.endsWith('.') || cleanMain.endsWith('!') || cleanMain.endsWith('?')
+                ? ' '
+                : ': ';
+            return '$cleanMain$separator$cleanDetails';
+          }
+        }
+        return cleanMain;
+      } else if (detailsMsg != null && detailsMsg.trim().isNotEmpty) {
+        return detailsMsg.trim();
+      }
+    }
+
+    return fallback ?? 'An unexpected network error occurred.';
   }
 
   @override

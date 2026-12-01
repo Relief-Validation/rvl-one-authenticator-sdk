@@ -144,7 +144,14 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                             builder: (context) => OneAuthPushSetupScreen(
                               user: widget.user,
                               type: PushSetupType.approval,
-                              onComplete: widget.onContinue,
+                              onComplete: (result) {
+                                final isSuccess = result == true || result == 'true';
+                                if (isSuccess) {
+                                  widget.onContinue();
+                                } else if (context.mounted && Navigator.canPop(context)) {
+                                  Navigator.pop(context);
+                                }
+                              },
                             ),
                           ),
                         );
@@ -155,7 +162,14 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                             builder: (context) => OneAuthPushSetupScreen(
                               user: widget.user,
                               type: PushSetupType.matching,
-                              onComplete: widget.onContinue,
+                              onComplete: (result) {
+                                final isSuccess = result == true || result == 'true';
+                                if (isSuccess) {
+                                  widget.onContinue();
+                                } else if (context.mounted && Navigator.canPop(context)) {
+                                  Navigator.pop(context);
+                                }
+                              },
                             ),
                           ),
                         );
