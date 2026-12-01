@@ -97,14 +97,32 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
       debugPrint('OneAuth PushSetupScreen: Received Push Data: $data');
       if (mounted) {
         final status = data['status']?.toString().toUpperCase();
-        final userResp = data['userResponse']?.toString();
-        if (status == 'VERIFIED' || status == 'SUCCESS' || status == 'APPROVED') {
-          OneAuthSnackBar.show(context, message: 'Push Approval Verified!');
-          _notifyComplete(true);
-          return;
-        } else if (status == 'DECLINED' || status == 'DENIED' || status == 'REJECTED' || status == 'FAILED' || userResp == 'false') {
-          OneAuthSnackBar.show(context, message: 'Push Approval Denied.', isError: true);
+        final userResp = data['userResponse']?.toString().toLowerCase();
+        final serverMsg = data['message']?.toString();
+
+        final isDenied = status == 'DECLINED' ||
+            status == 'DENIED' ||
+            status == 'REJECTED' ||
+            status == 'FAILED' ||
+            userResp == 'false' ||
+            userResp == 'no';
+
+        if (isDenied) {
+          final errorMessage = (serverMsg != null && serverMsg.isNotEmpty)
+              ? serverMsg
+              : 'Push request denied.';
+          OneAuthSnackBar.show(context, message: errorMessage, isError: true);
           _notifyComplete(false);
+          return;
+        }
+
+        final isApproved = (status == 'VERIFIED' || status == 'SUCCESS' || status == 'APPROVED') &&
+            userResp != 'false' &&
+            userResp != 'no';
+
+        if (isApproved) {
+          OneAuthSnackBar.show(context, message: 'Push request approved successfully!');
+          _notifyComplete(true);
           return;
         }
 
@@ -138,22 +156,15 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
     setState(() => _isSubmitting = true);
 
     try {
-      final cert = await OneAuth().getCertificate();
-      if (cert != null && cert.isNotEmpty) {
-        debugPrint('OneAuth: Device is already enrolled. Skipping CSR re-submission.');
-        return;
-      }
-
       final newAuthType = widget.type == PushSetupType.matching ? 'NUMBER_MATCHING' : 'PUSH';
 
-      if (widget.sessionToken == null || widget.sessionToken!.isEmpty) {
-        await OneAuth().submitCsr(
-          widget.user.copyWith(
-            preferredAuthenticationType: newAuthType,
-          ),
-        );
-      }
-      debugPrint('OneAuth: Push setup loaded. Ready for user notification interaction...');
+      await OneAuth().submitCsr(
+        widget.user.copyWith(
+          preferredAuthenticationType: newAuthType,
+        ),
+        sessionToken: widget.sessionToken,
+      );
+      debugPrint('OneAuth: Push setup loaded. CSR submitted ($newAuthType). Ready for user notification interaction...');
     } catch (e) {
       debugPrint('OneAuth: Push setup error: $e');
       if (mounted) {
@@ -362,7 +373,7 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
                                         children: [
                                           GestureDetector(
                                             onTap: () {
-                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                              OneAuthSnackBar.show(context, message: 'Please respond using the notification banner at the top of your screen.');
                                               // _notifyComplete('false'); // this is not allow
                                             },
                                             child: Container(
@@ -384,7 +395,7 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
                                           const SizedBox(width: 8),
                                           GestureDetector(
                                             onTap: () {
-                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                              OneAuthSnackBar.show(context, message: 'Please respond using the notification banner at the top of your screen.');
                                               // _notifyComplete('true'); // this is not allow
                                             },
                                             child: Container(

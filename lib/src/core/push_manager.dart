@@ -8,6 +8,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'secure_id_manager.dart';
+import 'exceptions.dart';
 import '../api/dio_client.dart';
 import '../one_auth_impl.dart';
 import 'env.dart';
@@ -113,15 +114,6 @@ Future<void> _handleChallengeAction(String? actionId, String? payload) async {
         'Invoking ${hasTxn ? "submitTransactionSignature" : "verifyNumberMatching"}...',
   );
 
-  // Notify active UI listeners immediately about the user's notification button choice
-  OneAuth().notifyChallengeReceived({
-    'status': isYes ? 'APPROVED' : 'DECLINED',
-    if (hasTxn) 'txnId': txnId,
-    if (messageId != null) 'messageId': messageId,
-    if (sessionToken != null) 'sessionToken': sessionToken,
-    'userResponse': isYes.toString(),
-  });
-
   try {
     if (hasTxn) {
       await OneAuth().submitTransactionSignature(
@@ -147,7 +139,16 @@ Future<void> _handleChallengeAction(String? actionId, String? payload) async {
     }
     debugPrint('OneAuth: ${isYes ? "YES" : "NO"} action completed successfully.');
   } catch (e) {
-    debugPrint('OneAuth: ${isYes ? "YES" : "NO"} action note: $e');
+    final errorMsg = e is OneAuthException ? e.message : e.toString();
+    debugPrint('OneAuth: ${isYes ? "YES" : "NO"} action note: $errorMsg');
+    OneAuth().notifyChallengeReceived({
+      'status': isYes ? 'APPROVED' : 'DECLINED',
+      'userResponse': isYes.toString(),
+      'message': errorMsg,
+      if (hasTxn) 'txnId': txnId,
+      if (messageId != null) 'messageId': messageId,
+      if (sessionToken != null) 'sessionToken': sessionToken,
+    });
   }
 }
 
@@ -164,8 +165,16 @@ int _getChallengeNotificationId(Map<String, dynamic> data) {
 }
 
 /// Builds the platform notification details for a challenge push, reusing the
-/// shared high-importance channel and YES/NO actions when applicable.
-NotificationDetails _buildChallengeNotificationDetails(Map<String, dynamic> data, {String icon = 'ic_one_auth_notification'}) {
+/// shared high-importance channel, BigTextStyleInformation expansion, and YES/NO actions when applicable.
+NotificationDetails _buildChallengeNotificationDetails(
+  Map<String, dynamic> data, {
+  String icon = 'ic_one_auth_notification',
+  String? title,
+  String? body,
+}) {
+  final contentTitle = title ?? data['title'] ?? 'Authentication Request';
+  final contentBody = body ?? data['body'] ?? data['message'] ?? 'Please confirm your authentication request.';
+
   return NotificationDetails(
     android: AndroidNotificationDetails(
       _highImportanceChannel.id,
@@ -176,6 +185,14 @@ NotificationDetails _buildChallengeNotificationDetails(Map<String, dynamic> data
       icon: icon,
       color: const Color(0xFF0D2842),
       actions: _isPushApproval(data) ? _pushApprovalActions : null,
+      styleInformation: BigTextStyleInformation(
+        contentBody,
+        contentTitle: contentTitle,
+        summaryText: 'OneAuth Verification',
+        htmlFormatContentTitle: true,
+        htmlFormatBigText: true,
+        htmlFormatSummaryText: true,
+      ),
     ),
   );
 }
@@ -194,7 +211,7 @@ Future<void> _showNotificationWithFallback(
       id,
       title,
       body,
-      _buildChallengeNotificationDetails(data, icon: 'ic_one_auth_notification'),
+      _buildChallengeNotificationDetails(data, icon: 'ic_one_auth_notification', title: title, body: body),
       payload: jsonEncode(data),
     );
   } catch (e) {
@@ -203,7 +220,7 @@ Future<void> _showNotificationWithFallback(
         id,
         title,
         body,
-        _buildChallengeNotificationDetails(data, icon: '@mipmap/ic_launcher'),
+        _buildChallengeNotificationDetails(data, icon: '@mipmap/ic_launcher', title: title, body: body),
         payload: jsonEncode(data),
       );
     } catch (err) {
@@ -319,7 +336,14 @@ class OneAuthPushManager {
         initSettings,
         onDidReceiveNotificationResponse: (NotificationResponse response) {
           debugPrint('OneAuth: Local Notification tapped: actionId=${response.actionId}, payload=${response.payload}');
-          _handleChallengeAction(response.actionId, response.payload);
+          if (response.actionId != null && response.actionId!.isNotEmpty) {
+            _handleChallengeAction(response.actionId, response.payload);
+          } else {
+            final data = _decodePayload(response.payload);
+            if (data.isNotEmpty) {
+              OneAuth().notifyChallengeReceived(data);
+            }
+          }
         },
         onDidReceiveBackgroundNotificationResponse: _oneAuthBackgroundNotificationResponseHandler,
       );

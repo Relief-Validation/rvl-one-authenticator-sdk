@@ -318,15 +318,15 @@ class OneAuth implements OneAuthInterface {
 
     debugPrint('OneAuth: Auto-navigating to push challenge verification screen...');
 
-    if (authType == 'PUSH') {
+    if (authType == 'PUSH' || authType == 'NUMBER_MATCHING') {
       _navigatorKey!.currentState!.push(
         MaterialPageRoute(
-          builder: (_) => OneAuthPushSetupScreen(
-            type: data['numberMatchingCode'] != null
-                ? PushSetupType.matching
-                : PushSetupType.approval,
-            user: OneAuthUser(id: _authenticatorUserId ?? '', name: '', email: ''),
-            onComplete: () {
+          builder: (_) => OneAuthPushVerificationScreen(
+            txnId: txnId,
+            txnHash: txnHash,
+            authType: authType,
+            numberMatchingCode: data['numberMatchingCode']?.toString() ?? data['number_matching_code']?.toString(),
+            onComplete: (bool success) {
               _navigatorKey?.currentState?.pop();
             },
           ),
@@ -918,15 +918,15 @@ class OneAuth implements OneAuthInterface {
 
       final data = response.data;
       final responseMap = (data is Map<String, dynamic>) ? data : <String, dynamic>{};
-      final statusStr = (userResponse == 'false' || (data != null && data['status'] == 'DECLINED'))
-          ? 'DECLINED'
-          : 'VERIFIED';
+      final isDeclined = userResponse == 'false' || userResponse == 'no' || (data != null && data['status'] == 'DECLINED');
+      final statusStr = isDeclined ? 'DECLINED' : 'VERIFIED';
 
       _pushManager.notifyChallengeReceived({
+        ...responseMap,
         'status': statusStr,
+        'userResponse': userResponse ?? (isDeclined ? 'false' : 'true'),
         'txnId': txnId,
         'authType': authType,
-        ...responseMap,
       });
 
       if (data != null && data['status'] == 'DECLINED') {
@@ -946,6 +946,15 @@ class OneAuth implements OneAuthInterface {
         originalError: e,
       );
     }
+  }
+
+  Future<void> _clearLocalEnrollmentData() async {
+    debugPrint('OneAuth: Clearing invalid or stale local enrollment data...');
+    await _secureStorage.delete(key: 'issued_certificate');
+    await _secureStorage.delete(key: 'certificate_serial');
+    await _secureStorage.delete(key: 'pending_enrollment_data');
+    _pendingEnrollmentData = null;
+    await _csrManager.clearCsrData();
   }
 
   @override
@@ -982,10 +991,14 @@ class OneAuth implements OneAuthInterface {
 
       final data = response.data;
       debugPrint('OneAuth: Enrollment status check result: $data');
+      if (data is Map<String, dynamic> && data['valid'] == false) {
+        await _clearLocalEnrollmentData();
+      }
       return data;
     } on DioException catch (e) {
       // If it's a 404, we can treat it as not found
       if (e.response?.statusCode == 404) {
+        await _clearLocalEnrollmentData();
         return {'valid': false, 'reason': 'CERTIFICATE_NOT_FOUND'};
       }
 
@@ -1094,12 +1107,14 @@ class OneAuth implements OneAuthInterface {
       _pendingEnrollmentData = null;
       await _secureStorage.delete(key: 'pending_enrollment_data');
 
-      final statusStr = (userResponse == 'false') ? 'DECLINED' : 'VERIFIED';
+      final isDeclined = userResponse == 'false' || userResponse == 'no';
+      final statusStr = isDeclined ? 'DECLINED' : 'VERIFIED';
       _pushManager.notifyChallengeReceived({
+        ...dataToPersist,
         'status': statusStr,
+        'userResponse': userResponse ?? (isDeclined ? 'false' : 'true'),
         'messageId': messageId,
         'preferredAuthenticationType': authType,
-        ...dataToPersist,
       });
 
       return dataToPersist;

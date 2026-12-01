@@ -98,14 +98,32 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
       if (mounted) {
         try {
           final status = data['status']?.toString().toUpperCase();
-          final userResp = data['userResponse']?.toString();
-          if (status == 'VERIFIED' || status == 'SUCCESS' || status == 'APPROVED') {
-            OneAuthSnackBar.show(context, message: 'Push Verification Approved!');
-            _notifyComplete(true);
-            return;
-          } else if (status == 'DECLINED' || status == 'DENIED' || status == 'REJECTED' || status == 'FAILED' || userResp == 'false') {
-            OneAuthSnackBar.show(context, message: 'Push Verification Denied.', isError: true);
+          final userResp = data['userResponse']?.toString().toLowerCase();
+          final serverMsg = data['message']?.toString();
+
+          final isDenied = status == 'DECLINED' ||
+              status == 'DENIED' ||
+              status == 'REJECTED' ||
+              status == 'FAILED' ||
+              userResp == 'false' ||
+              userResp == 'no';
+
+          if (isDenied) {
+            final errorMessage = (serverMsg != null && serverMsg.isNotEmpty)
+                ? serverMsg
+                : 'Push verification denied.';
+            OneAuthSnackBar.show(context, message: errorMessage, isError: true);
             _notifyComplete(false);
+            return;
+          }
+
+          final isApproved = (status == 'VERIFIED' || status == 'SUCCESS' || status == 'APPROVED') &&
+              userResp != 'false' &&
+              userResp != 'no';
+
+          if (isApproved) {
+            OneAuthSnackBar.show(context, message: 'Push verification approved successfully!');
+            _notifyComplete(true);
             return;
           }
 
@@ -377,7 +395,7 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
                                         children: [
                                           GestureDetector(
                                             onTap: () {
-                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                              OneAuthSnackBar.show(context, message: 'Please respond using the notification banner at the top of your screen.');
                                               // _notifyComplete(false); // this is not allow
                                             },
                                             child: Container(
@@ -400,7 +418,7 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
                                           GestureDetector(
                                             // onTap: () => _handleVerificationSuccess(), // this is not allow
                                             onTap: () {
-                                              OneAuthSnackBar.show(context, message: 'Allow it on Push Approval notification!');
+                                              OneAuthSnackBar.show(context, message: 'Please respond using the notification banner at the top of your screen.');
                                             },
                                             child: Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
