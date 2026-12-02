@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
-import '../../core/exceptions.dart';
 import '../../core/theme.dart';
 import '../../core/utils.dart';
 import '../../widgets/app_bar.dart';
@@ -218,12 +217,9 @@ class _OneAuthBiometricVerificationScreenState
     } catch (e) {
       debugPrint('Error during biometric verification: $e');
       if (mounted) {
-        final errorMsg = e is OneAuthException
-            ? e.message
-            : 'Biometric authentication failed: $e';
         OneAuthSnackBar.show(
           context,
-          message: errorMsg,
+          message: formatBiometricErrorMessage(e),
           isError: true,
         );
       }

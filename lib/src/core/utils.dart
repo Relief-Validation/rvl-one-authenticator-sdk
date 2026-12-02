@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'exceptions.dart';
 
 /// Formats raw number matching code or notification number to preserve leading zeros
 /// and full string format (e.g. "012").
@@ -127,4 +129,33 @@ String formatApiErrorMessage(dynamic data, [String? fallback]) {
   }
 
   return fallback ?? 'An unexpected network error occurred.';
+}
+
+/// Converts raw biometric / `local_auth` exceptions into short, user-friendly messages.
+String formatBiometricErrorMessage(Object error) {
+  if (error is OneAuthException) {
+    return error.message;
+  }
+
+  if (error is PlatformException) {
+    switch (error.code.toLowerCase()) {
+      case 'lockedout':
+        return 'Too many failed attempts. Please wait 30 seconds and try again.';
+      case 'permanentlylockedout':
+        return 'Biometrics locked. Unlock your device with your screen lock, then try again.';
+      case 'notenrolled':
+        return 'No biometrics enrolled on this device. Please set up biometrics in Settings.';
+      case 'passcodenotset':
+        return 'No device screen lock set. Please enable a PIN, pattern, or password in Settings.';
+      case 'notavailable':
+      case 'otheroperatingsystem':
+        return 'Biometric authentication is not available on this device.';
+      case 'auth_in_progress':
+        return 'Biometric verification is already in progress.';
+      default:
+        return 'Biometric authentication failed. Please try again.';
+    }
+  }
+
+  return 'Biometric authentication failed. Please try again.';
 }
