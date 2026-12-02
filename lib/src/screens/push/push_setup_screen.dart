@@ -7,6 +7,7 @@ import '../../models/user.dart';
 import '../../one_auth_impl.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/push_challenge_widgets.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../widgets/snack_bar.dart';
 
 enum PushSetupType { approval, matching }
@@ -205,44 +206,37 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> {
     return Scaffold(
       backgroundColor: OneAuthTheme.getBackgroundColor(context),
       appBar: const OneAuthAppBar(),
-      body: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                children: [
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: OneAuthTheme.headingStyle(context),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    description,
-                    textAlign: TextAlign.center,
-                    style: OneAuthTheme.subHeadingStyle(context),
-                  ),
-                  const SizedBox(height: 30),
-                  if (isMatching) ...[
-                    OneAuthNumberMatchingCard(
-                      choices: _numberChoices,
-                      isLoading: _isVerifying,
-                      onNumberSelected: _handleNumberSelected,
-                    ),
-                    const SizedBox(height: 30),
-                  ],
-                  OneAuthAnimatedPushPhonePreview(
-                    isMatching: isMatching,
-                    bannerText: isMatching
-                        ? 'Tap matching number in app'
-                        : 'Approve push request?',
-                  ),
-                ],
-              ),
+      body: OneAuthResponsiveBody(
+        child: Column(
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: OneAuthTheme.headingStyle(context),
             ),
-          ),
-        ],
+            const SizedBox(height: 16),
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: OneAuthTheme.subHeadingStyle(context),
+            ),
+            const SizedBox(height: 30),
+            if (isMatching) ...[
+              OneAuthNumberMatchingCard(
+                choices: _numberChoices,
+                isLoading: _isVerifying,
+                onNumberSelected: _handleNumberSelected,
+              ),
+              const SizedBox(height: 30),
+            ],
+            OneAuthAnimatedPushPhonePreview(
+              isMatching: isMatching,
+              bannerText: isMatching
+                  ? 'Tap matching number in app'
+                  : 'Approve push request?',
+            ),
+          ],
+        ),
       ),
     );
   }

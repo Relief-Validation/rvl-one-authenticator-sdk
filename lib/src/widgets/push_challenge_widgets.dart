@@ -45,8 +45,10 @@ class OneAuthNumberMatchingCard extends StatelessWidget {
               ),
             )
           else
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 12,
+              runSpacing: 12,
               children: choices
                   .map(
                     (choice) => _NumberChoiceBox(

@@ -7,6 +7,7 @@ import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/pin_input.dart';
 import '../../widgets/notification_banner.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../widgets/snack_bar.dart';
 import '../../one_auth_impl.dart';
 import 'pin_verification_view_model.dart';
@@ -203,54 +204,49 @@ class _OneAuthPinVerificationScreenState extends State<OneAuthPinVerificationScr
               appBar: const OneAuthAppBar(),
               body: GestureDetector(
                 onTap: () => FocusScope.of(context).unfocus(),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24.0),
-                        child: Column(
-                          children: [
-                            Text(
-                              'Transaction Authorization',
-                              style: OneAuthTheme.headingStyle(context),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              _viewModel.numberMatchingCode != null && _viewModel.numberMatchingCode!.isNotEmpty
-                                ? 'Confirm the code ${_viewModel.numberMatchingCode} and enter your PIN'
-                                : widget.pinLength == 6
-                                    ? 'Enter your 6-digit TOTP code to authorize this transaction'
-                                    : 'Enter your ${widget.pinLength}-digit PIN to authorize this transaction',
-                              textAlign: TextAlign.center,
-                              style: OneAuthTheme.subHeadingStyle(context),
-                            ),
-                            const SizedBox(height: 40),
-                            _buildPinSection(
-                              widget.pinLength == 6 ? 'Enter TOTP Code' : 'Enter PIN',
-                              _pinControllers,
-                              _pinFocusNodes,
-                            ),
-                            if (_viewModel.errorMessage != null) ...[
-                              const SizedBox(height: 24),
-                              Text(
-                                _viewModel.errorMessage!,
-                                style: const TextStyle(color: Colors.red, fontSize: 14, fontWeight: FontWeight.w500),
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                            const SizedBox(height: 40),
-                          ],
+                child: OneAuthResponsiveBody(
+                  footer: OneAuthPrimaryButton(
+                    label: _viewModel.isLoading ? 'Authorizing...' : 'Authorize',
+                    onPressed: _viewModel.isLoading ? null : _handleVerify,
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        'Transaction Authorization',
+                        textAlign: TextAlign.center,
+                        style: OneAuthTheme.headingStyle(context),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _viewModel.numberMatchingCode != null &&
+                                _viewModel.numberMatchingCode!.isNotEmpty
+                            ? 'Confirm the code ${_viewModel.numberMatchingCode} and enter your PIN'
+                            : widget.pinLength == 6
+                                ? 'Enter your 6-digit TOTP code to authorize this transaction'
+                                : 'Enter your ${widget.pinLength}-digit PIN to authorize this transaction',
+                        textAlign: TextAlign.center,
+                        style: OneAuthTheme.subHeadingStyle(context),
+                      ),
+                      const SizedBox(height: 32),
+                      _buildPinSection(
+                        widget.pinLength == 6 ? 'Enter TOTP Code' : 'Enter PIN',
+                        _pinControllers,
+                        _pinFocusNodes,
+                      ),
+                      if (_viewModel.errorMessage != null) ...[
+                        const SizedBox(height: 20),
+                        Text(
+                          _viewModel.errorMessage!,
+                          style: const TextStyle(
+                            color: Colors.red,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(24.0),
-                      child: OneAuthPrimaryButton(
-                        label: _viewModel.isLoading ? 'Authorizing...' : 'Authorize',
-                        onPressed: _viewModel.isLoading ? null : _handleVerify,
-                      ),
-                    ),
-                  ],
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -283,7 +279,6 @@ class _OneAuthPinVerificationScreenState extends State<OneAuthPinVerificationScr
           controllers: controllers,
           focusNodes: focusNodes,
           onChanged: (pin) => _viewModel.clearError(),
-          onFieldSubmitted: (pin, index) => _handleVerify(),
         ),
       ],
     );

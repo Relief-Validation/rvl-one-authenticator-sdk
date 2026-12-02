@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme.dart';
@@ -6,6 +7,7 @@ import '../../core/totp_generator.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/notification_banner.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../widgets/snack_bar.dart';
 import '../../models/user.dart';
 import '../../one_auth_impl.dart';
@@ -47,6 +49,7 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
   String _currentCode = '';
   bool _showNotification = false;
   bool _isVerifying = false;
+  Timer? _notificationTimer;
 
   @override
   void initState() {
@@ -56,6 +59,7 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
 
   @override
   void dispose() {
+    _notificationTimer?.cancel();
     for (var c in _controllers) {
       c.dispose();
     }
@@ -81,7 +85,8 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
   }
 
   void _showSimulatedPushNotification() {
-    Future.delayed(const Duration(seconds: 2), () async {
+    _notificationTimer?.cancel();
+    _notificationTimer = Timer(const Duration(seconds: 2), () async {
       if (!mounted) return;
 
       try {
@@ -147,11 +152,17 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
         _controllers[startIdx + i].text = digits[i];
       }
 
-      // Move focus to the end of pasted digits or last box
+      // Move focus to the end of pasted digits or dismiss keyboard if complete
       final nextIndex = (startIdx + digits.length).clamp(0, 5);
-      _focusNodes[nextIndex].requestFocus();
+      if (startIdx + digits.length >= 6) {
+        _focusNodes[5].unfocus();
+      } else {
+        _focusNodes[nextIndex].requestFocus();
+      }
     } else if (value.length == 1 && index < 5) {
       _focusNodes[index + 1].requestFocus();
+    } else if (value.length == 1 && index == 5) {
+      _focusNodes[index].unfocus();
     } else if (value.isEmpty && index > 0) {
       _focusNodes[index - 1].requestFocus();
     }
@@ -222,85 +233,87 @@ class _OneAuthTotpSetupScreenState extends State<OneAuthTotpSetupScreen> {
           appBar: const OneAuthAppBar(),
           body: GestureDetector(
             onTap: () => FocusScope.of(context).unfocus(),
-            child: Column(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(
-                      children: [
-                        Text(
-                          widget.title,
-                          style: OneAuthTheme.headingStyle(context),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          widget.subtitle,
-                          textAlign: TextAlign.center,
-                          style: OneAuthTheme.subHeadingStyle(context),
-                        ),
-                        const SizedBox(height: 40),
-
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: List.generate(6, (index) {
-                            return SizedBox(
-                              width: 50,
-                              height: 70,
-                              child: TextField(
-                                controller: _controllers[index],
-                                focusNode: _focusNodes[index],
-                                textAlign: TextAlign.center,
-                                keyboardType: TextInputType.number,
-                                style: TextStyle(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                  color: OneAuthTheme.getPrimaryTextColor(context),
-                                ),
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                  LengthLimitingTextInputFormatter(6),
-                                ],
-                                decoration: InputDecoration(
-                                  counterText: '',
-                                  contentPadding: EdgeInsets.zero,
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: BorderSide(
-                                      color: OneAuthTheme.getBorderColor(context),
-                                    ),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: const BorderSide(color: OneAuthColors.primaryBlue, width: 2),
-                                  ),
-                                ),
-                                onChanged: (v) => _onChanged(v, index),
+            child: OneAuthResponsiveBody(
+              footer: OneAuthPrimaryButton(
+                label: _isVerifying ? 'Verifying...' : 'Verify and Activate',
+                onPressed: _isVerifying ? null : _handleVerify,
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    style: OneAuthTheme.headingStyle(context),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    widget.subtitle,
+                    textAlign: TextAlign.center,
+                    style: OneAuthTheme.subHeadingStyle(context),
+                  ),
+                  const SizedBox(height: 32),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(6, (index) {
+                        return Padding(
+                          padding: EdgeInsets.only(right: index < 5 ? 8 : 0),
+                          child: SizedBox(
+                            width: 46,
+                            height: 64,
+                            child: TextField(
+                              controller: _controllers[index],
+                              focusNode: _focusNodes[index],
+                              textAlign: TextAlign.center,
+                              keyboardType: TextInputType.number,
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                color: OneAuthTheme.getPrimaryTextColor(context),
                               ),
-                            );
-                          }),
-                        ),
-                        if (_errorMessage != null) ...[
-                          const SizedBox(height: 24),
-                          Text(
-                            _errorMessage!,
-                            style: const TextStyle(color: Colors.red, fontSize: 14, fontWeight: FontWeight.w500),
-                            textAlign: TextAlign.center,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(6),
+                              ],
+                              decoration: InputDecoration(
+                                counterText: '',
+                                contentPadding: EdgeInsets.zero,
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: BorderSide(
+                                    color: OneAuthTheme.getBorderColor(context),
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: const BorderSide(
+                                    color: OneAuthColors.primaryBlue,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              onChanged: (v) => _onChanged(v, index),
+                            ),
                           ),
-                        ],
-                        const SizedBox(height: 40),
-                      ],
+                        );
+                      }),
                     ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(24.0),
-                  child: OneAuthPrimaryButton(
-                    label: _isVerifying ? 'Verifying...' : 'Verify and Activate',
-                    onPressed: _isVerifying ? null : _handleVerify,
-                  ),
-                ),
-              ],
+                  if (_errorMessage != null) ...[
+                    const SizedBox(height: 20),
+                    Text(
+                      _errorMessage!,
+                      style: const TextStyle(
+                        color: Colors.red,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),

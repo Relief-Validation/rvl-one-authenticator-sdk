@@ -3,6 +3,7 @@ import '../../core/theme.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/pin_input.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../widgets/snack_bar.dart';
 import '../../models/user.dart';
 import 'pin_setup_view_model.dart';
@@ -107,47 +108,38 @@ class _OneAuthPinSetupScreenState extends State<OneAuthPinSetupScreen> {
           appBar: const OneAuthAppBar(),
           body: GestureDetector(
             onTap: () => FocusScope.of(context).unfocus(),
-            child: Column(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(
-                      children: [
-                        Text(
-                          'Set up your PIN',
-                          style: OneAuthTheme.headingStyle(context),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Create a ${widget.pinLength} Digit pin',
-                          style: OneAuthTheme.subHeadingStyle(context),
-                        ),
-                        const SizedBox(height: 40),
-                        _buildPinSection('Pin', _pinControllers, _pinFocusNodes, false),
-                        const SizedBox(height: 32),
-                        _buildPinSection('Confirm Pin', _confirmPinControllers, _confirmPinFocusNodes, true),
-                        if (_viewModel.errorMessage != null) ...[
-                          const SizedBox(height: 24),
-                          Text(
-                            _viewModel.errorMessage!,
-                            style: const TextStyle(color: Colors.red, fontSize: 14, fontWeight: FontWeight.w500),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                        const SizedBox(height: 40),
-                      ],
+            child: OneAuthResponsiveBody(
+              footer: OneAuthPrimaryButton(
+                label: _viewModel.isLoading ? 'Setting up...' : 'Continue',
+                onPressed: _viewModel.isLoading ? null : _handleContinue,
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    'Set up your PIN',
+                    textAlign: TextAlign.center,
+                    style: OneAuthTheme.headingStyle(context),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Create a ${widget.pinLength} Digit pin',
+                    textAlign: TextAlign.center,
+                    style: OneAuthTheme.subHeadingStyle(context),
+                  ),
+                  const SizedBox(height: 32),
+                  _buildPinSection('Pin', _pinControllers, _pinFocusNodes, false),
+                  const SizedBox(height: 24),
+                  _buildPinSection('Confirm Pin', _confirmPinControllers, _confirmPinFocusNodes, true),
+                  if (_viewModel.errorMessage != null) ...[
+                    const SizedBox(height: 20),
+                    Text(
+                      _viewModel.errorMessage!,
+                      style: const TextStyle(color: Colors.red, fontSize: 14, fontWeight: FontWeight.w500),
+                      textAlign: TextAlign.center,
                     ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(24.0),
-                  child: OneAuthPrimaryButton(
-                    label: _viewModel.isLoading ? 'Setting up...' : 'Continue',
-                    onPressed: _viewModel.isLoading ? null : _handleContinue,
-                  ),
-                ),
-              ],
+                  ],
+                ],
+              ),
             ),
           ),
         );

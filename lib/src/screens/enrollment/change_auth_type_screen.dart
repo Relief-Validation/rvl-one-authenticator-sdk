@@ -5,6 +5,7 @@ import '../../core/exceptions.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/pin_input.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../widgets/snack_bar.dart';
 import '../../one_auth_impl.dart';
 import '../../models/authentication_type.dart';
@@ -655,55 +656,45 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
     return Scaffold(
       backgroundColor: OneAuthTheme.getBackgroundColor(context),
       appBar: const OneAuthAppBar(title: 'Change Auth Type'),
-      body: Column(
-        children: [
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(24.0),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : OneAuthResponsiveBody(
+              footer: OneAuthPrimaryButton(
+                label: _isSubmitting ? 'Updating...' : 'Update Auth Type',
+                onPressed: (_selectedModelCode == null || _isSubmitting)
+                    ? null
+                    : _handleUpdateAuthType,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Select Preferred Auth Type',
+                    style: OneAuthTheme.headingStyle(context),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _initiateMessage ??
+                        'Choose how you want to authorize your banking transactions and sensitive operations with OneAuth.',
+                    style: OneAuthTheme.subHeadingStyle(context),
+                  ),
+                  const SizedBox(height: 24),
+                  RadioGroup<String>(
+                    groupValue: _selectedModelCode,
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _selectedModelCode = val);
+                      }
+                    },
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Select Preferred Auth Type',
-                          style: OneAuthTheme.headingStyle(context),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _initiateMessage ??
-                              'Choose how you want to authorize your banking transactions and sensitive operations with OneAuth.',
-                          style: OneAuthTheme.subHeadingStyle(context),
-                        ),
-                        const SizedBox(height: 24),
-                        RadioGroup<String>(
-                          groupValue: _selectedModelCode,
-                          onChanged: (val) {
-                            if (val != null) {
-                              setState(() => _selectedModelCode = val);
-                            }
-                          },
-                          child: Column(
-                            children: _authTypes
-                                .map((model) => _buildModelOption(model, isDark))
-                                .toList(),
-                          ),
-                        ),
-                      ],
+                      children: _authTypes
+                          .map((model) => _buildModelOption(model, isDark))
+                          .toList(),
                     ),
                   ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: OneAuthPrimaryButton(
-              label: _isSubmitting ? 'Updating...' : 'Update Auth Type',
-              onPressed: (_isLoading || _selectedModelCode == null || _isSubmitting)
-                  ? null
-                  : _handleUpdateAuthType,
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -866,64 +857,69 @@ class _PinVerifyModalSheetState extends State<_PinVerifyModalSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 24,
-        right: 24,
-        top: 24,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey[400],
-              borderRadius: BorderRadius.circular(2),
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          left: 24,
+          right: 24,
+          top: 24,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[400],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(widget.title, style: OneAuthTheme.headingStyle(context)),
+                const SizedBox(height: 8),
+                Text(
+                  widget.subtitle,
+                  textAlign: TextAlign.center,
+                  style: OneAuthTheme.subHeadingStyle(context),
+                ),
+                const SizedBox(height: 28),
+                OneAuthPinInput(
+                  length: 4,
+                  controllers: _controllers,
+                  focusNodes: _focusNodes,
+                  onChanged: (_) {
+                    if (_errorMessage != null) {
+                      setState(() => _errorMessage = null);
+                    }
+                  },
+                ),
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _errorMessage!,
+                    style: const TextStyle(
+                      color: Colors.red,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: 32),
+                OneAuthPrimaryButton(
+                  label: 'Confirm',
+                  onPressed: _handleSubmit,
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 20),
-          Text(widget.title, style: OneAuthTheme.headingStyle(context)),
-          const SizedBox(height: 8),
-          Text(
-            widget.subtitle,
-            textAlign: TextAlign.center,
-            style: OneAuthTheme.subHeadingStyle(context),
-          ),
-          const SizedBox(height: 28),
-          OneAuthPinInput(
-            length: 4,
-            controllers: _controllers,
-            focusNodes: _focusNodes,
-            onChanged: (_) {
-              if (_errorMessage != null) {
-                setState(() => _errorMessage = null);
-              }
-            },
-            onFieldSubmitted: (_, index) {
-              if (index == 3) _handleSubmit();
-            },
-          ),
-          if (_errorMessage != null) ...[
-            const SizedBox(height: 16),
-            Text(
-              _errorMessage!,
-              style: const TextStyle(
-                color: Colors.red,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-          const SizedBox(height: 32),
-          OneAuthPrimaryButton(
-            label: 'Confirm',
-            onPressed: _handleSubmit,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1002,103 +998,108 @@ class _PinSetupModalSheetState extends State<_PinSetupModalSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 24,
-        right: 24,
-        top: 24,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey[400],
-              borderRadius: BorderRadius.circular(2),
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          left: 24,
+          right: 24,
+          top: 24,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[400],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(widget.title, style: OneAuthTheme.headingStyle(context)),
+                const SizedBox(height: 8),
+                Text(
+                  widget.subtitle,
+                  textAlign: TextAlign.center,
+                  style: OneAuthTheme.subHeadingStyle(context),
+                ),
+                const SizedBox(height: 28),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Pin',
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: OneAuthTheme.getPrimaryTextColor(context),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OneAuthPinInput(
+                  length: 4,
+                  controllers: _pinControllers,
+                  focusNodes: _pinFocusNodes,
+                  onChanged: (_) {
+                    if (_errorMessage != null) {
+                      setState(() => _errorMessage = null);
+                    }
+                  },
+                  onFieldSubmitted: (_, index) {
+                    if (index == 3) {
+                      _confirmPinFocusNodes[0].requestFocus();
+                    }
+                  },
+                ),
+                const SizedBox(height: 24),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Confirm Pin',
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: OneAuthTheme.getPrimaryTextColor(context),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OneAuthPinInput(
+                  length: 4,
+                  controllers: _confirmPinControllers,
+                  focusNodes: _confirmPinFocusNodes,
+                  onChanged: (_) {
+                    if (_errorMessage != null) {
+                      setState(() => _errorMessage = null);
+                    }
+                  },
+                ),
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _errorMessage!,
+                    style: const TextStyle(
+                      color: Colors.red,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: 32),
+                OneAuthPrimaryButton(
+                  label: 'Continue',
+                  onPressed: _handleSubmit,
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 20),
-          Text(widget.title, style: OneAuthTheme.headingStyle(context)),
-          const SizedBox(height: 8),
-          Text(
-            widget.subtitle,
-            textAlign: TextAlign.center,
-            style: OneAuthTheme.subHeadingStyle(context),
-          ),
-          const SizedBox(height: 28),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Pin',
-              style: TextStyle(
-                fontSize: 16,
-                color: OneAuthTheme.getPrimaryTextColor(context),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          OneAuthPinInput(
-            length: 4,
-            controllers: _pinControllers,
-            focusNodes: _pinFocusNodes,
-            onChanged: (_) {
-              if (_errorMessage != null) {
-                setState(() => _errorMessage = null);
-              }
-            },
-            onFieldSubmitted: (_, index) {
-              if (index == 3) {
-                _confirmPinFocusNodes[0].requestFocus();
-              }
-            },
-          ),
-          const SizedBox(height: 24),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Confirm Pin',
-              style: TextStyle(
-                fontSize: 16,
-                color: OneAuthTheme.getPrimaryTextColor(context),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          OneAuthPinInput(
-            length: 4,
-            controllers: _confirmPinControllers,
-            focusNodes: _confirmPinFocusNodes,
-            onChanged: (_) {
-              if (_errorMessage != null) {
-                setState(() => _errorMessage = null);
-              }
-            },
-            onFieldSubmitted: (_, index) {
-              if (index == 3) _handleSubmit();
-            },
-          ),
-          if (_errorMessage != null) ...[
-            const SizedBox(height: 16),
-            Text(
-              _errorMessage!,
-              style: const TextStyle(
-                color: Colors.red,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-          const SizedBox(height: 32),
-          OneAuthPrimaryButton(
-            label: 'Continue',
-            onPressed: _handleSubmit,
-          ),
-        ],
+        ),
       ),
     );
   }

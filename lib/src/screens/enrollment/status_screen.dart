@@ -75,47 +75,72 @@ class _OneAuthStatusScreenState extends State<OneAuthStatusScreen> with SingleTi
         return Scaffold(
           backgroundColor: OneAuthTheme.getBackgroundColor(context),
           appBar: const OneAuthAppBar(),
-          body: Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(24),
-                color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF4F8FB),
-                child: Column(
-                  children: [
-                    _buildStep(
-                      step: 1,
-                      title: 'Generating device signature',
-                      isCompleted: _viewModel.currentStep > 1 || _viewModel.isAlreadyValid,
-                      isActive: _viewModel.currentStep == 1 && !_viewModel.isAlreadyValid,
-                    ),
-                    _buildDivider(isCompleted: _viewModel.currentStep > 1 || _viewModel.isAlreadyValid),
-                    _buildStep(
-                      step: 2,
-                      title: 'Identity Verification',
-                      isCompleted: _viewModel.currentStep > 2 || _viewModel.isAlreadyValid,
-                      isActive: _viewModel.currentStep == 2 && !_viewModel.isAlreadyValid,
-                    ),
-                    _buildDivider(isCompleted: _viewModel.currentStep > 2 || _viewModel.isAlreadyValid),
-                    _buildStep(
-                      step: 3,
-                      title: 'Ready for Setup',
-                      isCompleted: _viewModel.currentStep > 3 || _viewModel.isAlreadyValid,
-                      isActive: _viewModel.currentStep == 3 && !_viewModel.isAlreadyValid,
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 40.0),
+          body: SafeArea(
+            top: false,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isLandscape =
+                    constraints.maxWidth > constraints.maxHeight &&
+                    constraints.maxWidth >= 520;
+
+                final stepsPanel = Container(
+                  padding: const EdgeInsets.all(24),
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.05)
+                      : const Color(0xFFF4F8FB),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildStep(
+                        step: 1,
+                        title: 'Generating device signature',
+                        isCompleted:
+                            _viewModel.currentStep > 1 || _viewModel.isAlreadyValid,
+                        isActive:
+                            _viewModel.currentStep == 1 && !_viewModel.isAlreadyValid,
+                      ),
+                      _buildDivider(
+                        isCompleted:
+                            _viewModel.currentStep > 1 || _viewModel.isAlreadyValid,
+                      ),
+                      _buildStep(
+                        step: 2,
+                        title: 'Identity Verification',
+                        isCompleted:
+                            _viewModel.currentStep > 2 || _viewModel.isAlreadyValid,
+                        isActive:
+                            _viewModel.currentStep == 2 && !_viewModel.isAlreadyValid,
+                      ),
+                      _buildDivider(
+                        isCompleted:
+                            _viewModel.currentStep > 2 || _viewModel.isAlreadyValid,
+                      ),
+                      _buildStep(
+                        step: 3,
+                        title: 'Ready for Setup',
+                        isCompleted:
+                            _viewModel.currentStep > 3 || _viewModel.isAlreadyValid,
+                        isActive:
+                            _viewModel.currentStep == 3 && !_viewModel.isAlreadyValid,
+                      ),
+                    ],
+                  ),
+                );
+
+                final statusPanel = Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 32.0,
+                    vertical: 24.0,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      // Animated Hourglass Icon or Success Icon
                       if (_viewModel.isAlreadyValid)
                         Icon(
                           Icons.check_circle_outline,
-                          size: 100,
+                          size: isLandscape ? 72 : 100,
                           color: Colors.green[400],
                         )
                       else
@@ -123,11 +148,11 @@ class _OneAuthStatusScreenState extends State<OneAuthStatusScreen> with SingleTi
                           turns: _controller,
                           child: Icon(
                             Icons.hourglass_empty,
-                            size: 100,
+                            size: isLandscape ? 72 : 100,
                             color: Colors.cyan[400],
                           ),
                         ),
-                      const SizedBox(height: 40),
+                      SizedBox(height: isLandscape ? 20 : 40),
                       Text(
                         _viewModel.isAlreadyValid
                             ? 'OneAuth Already Active'
@@ -144,17 +169,58 @@ class _OneAuthStatusScreenState extends State<OneAuthStatusScreen> with SingleTi
                         style: OneAuthTheme.subHeadingStyle(context),
                       ),
                       if (_viewModel.isAlreadyValid) ...[
-                        const SizedBox(height: 48),
-                        OneAuthPrimaryButton(
-                          label: 'Back to Home',
-                          onPressed: () => Navigator.popUntil(context, (route) => route.isFirst),
+                        SizedBox(height: isLandscape ? 24 : 48),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: OneAuthPrimaryButton(
+                            label: 'Back to Home',
+                            onPressed: () => Navigator.popUntil(
+                              context,
+                              (route) => route.isFirst,
+                            ),
+                          ),
                         ),
                       ],
                     ],
                   ),
-                ),
-              ),
-            ],
+                );
+
+                if (isLandscape) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: (constraints.maxWidth * 0.42).clamp(240.0, 360.0),
+                        child: SingleChildScrollView(child: stepsPanel),
+                      ),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: constraints.maxHeight,
+                            ),
+                            child: Center(child: statusPanel),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }
+
+                return SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        stepsPanel,
+                        Center(child: statusPanel),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
         );
       },
@@ -198,14 +264,16 @@ class _OneAuthStatusScreenState extends State<OneAuthStatusScreen> with SingleTi
           ),
         ),
         const SizedBox(width: 16),
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: isActive || isCompleted ? FontWeight.bold : FontWeight.normal,
-            color: isActive || isCompleted
-                ? OneAuthTheme.getPrimaryTextColor(context)
-                : Colors.grey,
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: isActive || isCompleted ? FontWeight.bold : FontWeight.normal,
+              color: isActive || isCompleted
+                  ? OneAuthTheme.getPrimaryTextColor(context)
+                  : Colors.grey,
+            ),
           ),
         ),
       ],

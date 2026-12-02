@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../widgets/snack_bar.dart';
 import '../../one_auth_impl.dart';
 import '../../models/authentication_type.dart';
@@ -60,133 +61,124 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: const OneAuthAppBar(),
-      body: Column(
-        children: [
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Center(
-                          child: Text(
-                            'Select Default Verification Model',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black,
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : OneAuthResponsiveBody(
+              footer: OneAuthPrimaryButton(
+                label: 'Continue',
+                onPressed: _selectedModelCode == null
+                    ? null
+                    : () {
+                        final selectedCode = _selectedModelCode!.toUpperCase();
+                        if (selectedCode == 'PIN') {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => OneAuthPinSetupScreen(
+                                user: widget.user,
+                                onComplete: (pin) => widget.onContinue(),
+                              ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'A One Authenticator profile has been created from your Bank details and your identity has been verified.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.black87,
-                            height: 1.4,
-                          ),
-                        ),
-                        const SizedBox(height: 32),
-                        if (_authTypes.isEmpty)
-                          const Center(child: Text('No verification models available.'))
-                        else
-                          ..._authTypes.map((model) => _buildModelOption(model)),
-                      ],
+                          );
+                        } else if (selectedCode == 'BIOMETRIC') {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => OneAuthBiometricSetupScreen(
+                                user: widget.user,
+                                onComplete: widget.onContinue,
+                              ),
+                            ),
+                          );
+                        } else if (selectedCode == 'TOTP') {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => OneAuthTotpSetupScreen(
+                                user: widget.user,
+                                csrPem: widget.csrPem,
+                                onComplete: widget.onContinue,
+                              ),
+                            ),
+                          );
+                        } else if (selectedCode == 'PUSH' ||
+                            selectedCode == 'PUSH_NOTIFICATION') {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => OneAuthPushSetupScreen(
+                                user: widget.user,
+                                type: PushSetupType.approval,
+                                onComplete: (result) {
+                                  final isSuccess = result == true || result == 'true';
+                                  if (isSuccess) {
+                                    widget.onContinue();
+                                  } else if (context.mounted && Navigator.canPop(context)) {
+                                    Navigator.pop(context);
+                                  }
+                                },
+                              ),
+                            ),
+                          );
+                        } else if (selectedCode == 'NUMBER_MATCHING') {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => OneAuthPushSetupScreen(
+                                user: widget.user,
+                                type: PushSetupType.matching,
+                                onComplete: (result) {
+                                  final isSuccess = result == true || result == 'true';
+                                  if (isSuccess) {
+                                    widget.onContinue();
+                                  } else if (context.mounted && Navigator.canPop(context)) {
+                                    Navigator.pop(context);
+                                  }
+                                },
+                              ),
+                            ),
+                          );
+                        } else {
+                          OneAuthSnackBar.show(
+                            context,
+                            message: 'Unsupported authentication method: $_selectedModelCode',
+                            isError: true,
+                          );
+                        }
+                      },
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Center(
+                    child: Text(
+                      'Select Default Verification Model',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black,
+                      ),
                     ),
                   ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: OneAuthPrimaryButton(
-              label: 'Continue',
-              onPressed: _isLoading || _selectedModelCode == null
-                  ? null
-                  : () {
-                      final selectedCode = _selectedModelCode!.toUpperCase();
-                      if (selectedCode == 'PIN') {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => OneAuthPinSetupScreen(
-                              user: widget.user,
-                              onComplete: (pin) => widget.onContinue(),
-                            ),
-                          ),
-                        );
-                      } else if (selectedCode == 'BIOMETRIC') {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => OneAuthBiometricSetupScreen(
-                              user: widget.user,
-                              onComplete: widget.onContinue,
-                            ),
-                          ),
-                        );
-                      } else if (selectedCode == 'TOTP') {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => OneAuthTotpSetupScreen(
-                              user: widget.user,
-                              csrPem: widget.csrPem,
-                              onComplete: widget.onContinue,
-                            ),
-                          ),
-                        );
-                      } else if (selectedCode == 'PUSH' || selectedCode == 'PUSH_NOTIFICATION') {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => OneAuthPushSetupScreen(
-                              user: widget.user,
-                              type: PushSetupType.approval,
-                              onComplete: (result) {
-                                final isSuccess = result == true || result == 'true';
-                                if (isSuccess) {
-                                  widget.onContinue();
-                                } else if (context.mounted && Navigator.canPop(context)) {
-                                  Navigator.pop(context);
-                                }
-                              },
-                            ),
-                          ),
-                        );
-                      } else if (selectedCode == 'NUMBER_MATCHING') {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => OneAuthPushSetupScreen(
-                              user: widget.user,
-                              type: PushSetupType.matching,
-                              onComplete: (result) {
-                                final isSuccess = result == true || result == 'true';
-                                if (isSuccess) {
-                                  widget.onContinue();
-                                } else if (context.mounted && Navigator.canPop(context)) {
-                                  Navigator.pop(context);
-                                }
-                              },
-                            ),
-                          ),
-                        );
-                      } else {
-                        OneAuthSnackBar.show(
-                          context,
-                          message: 'Unsupported authentication method: $_selectedModelCode',
-                          isError: true,
-                        );
-                      }
-                    },
+                  const SizedBox(height: 16),
+                  const Text(
+                    'A One Authenticator profile has been created from your Bank details and your identity has been verified.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.black87,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  if (_authTypes.isEmpty)
+                    const Center(child: Text('No verification models available.'))
+                  else
+                    ..._authTypes.map((model) => _buildModelOption(model)),
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
     );
   }
 

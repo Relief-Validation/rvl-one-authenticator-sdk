@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../core/utils.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../widgets/snack_bar.dart';
 import '../../one_auth_impl.dart';
 
@@ -235,15 +236,28 @@ class _OneAuthBiometricVerificationScreenState
 
   @override
   Widget build(BuildContext context) {
+    final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+
     return Scaffold(
       backgroundColor: OneAuthTheme.getBackgroundColor(context),
       appBar: const OneAuthAppBar(),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
+      body: OneAuthResponsiveBody(
+        centerVertically: true,
+        footer: OneAuthPrimaryButton(
+          label: _isVerifying
+              ? 'Authorizing...'
+              : 'Authenticate with Biometrics',
+          onPressed: (_isVerifying || _isAuthenticated)
+              ? null
+              : _handleBiometricAuth,
+          isEnabled: !_isVerifying && !_isAuthenticated,
+        ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               'Biometric Verification',
+              textAlign: TextAlign.center,
               style: OneAuthTheme.headingStyle(context),
             ),
             const SizedBox(height: 12),
@@ -252,7 +266,7 @@ class _OneAuthBiometricVerificationScreenState
               textAlign: TextAlign.center,
               style: OneAuthTheme.subHeadingStyle(context),
             ),
-            const Spacer(),
+            SizedBox(height: isLandscape ? 24 : 48),
             GestureDetector(
               onTap: (_isVerifying || _isAuthenticated)
                   ? null
@@ -262,20 +276,19 @@ class _OneAuthBiometricVerificationScreenState
                 child: Icon(
                   _isAuthenticated ? Icons.check_circle : _biometricIcon,
                   key: ValueKey<bool>(_isAuthenticated),
-                  size: 120,
-                  color: _isAuthenticated
-                      ? Colors.green
-                      : Colors.cyan[400],
+                  size: isLandscape ? 84 : 120,
+                  color: _isAuthenticated ? Colors.green : Colors.cyan[400],
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
             Text(
               _isAuthenticated
                   ? 'Verification Successful!'
                   : _isVerifying
                       ? 'Verifying transaction...'
                       : 'Tap icon or button below to authenticate',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w500,
@@ -283,16 +296,6 @@ class _OneAuthBiometricVerificationScreenState
                     ? Colors.green
                     : OneAuthTheme.getPrimaryTextColor(context),
               ),
-            ),
-            const Spacer(),
-            OneAuthPrimaryButton(
-              label: _isVerifying
-                  ? 'Authorizing...'
-                  : 'Authenticate with Biometrics',
-              onPressed: (_isVerifying || _isAuthenticated)
-                  ? null
-                  : _handleBiometricAuth,
-              isEnabled: !_isVerifying && !_isAuthenticated,
             ),
           ],
         ),

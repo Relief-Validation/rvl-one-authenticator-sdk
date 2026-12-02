@@ -4,6 +4,7 @@ import '../../core/theme.dart';
 import '../../core/exceptions.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
+import '../../widgets/responsive_layout.dart';
 import '../../models/user.dart';
 import '../../one_auth_impl.dart';
 import '../../widgets/snack_bar.dart';
@@ -109,15 +110,24 @@ class _OneAuthBiometricSetupScreenState extends State<OneAuthBiometricSetupScree
 
   @override
   Widget build(BuildContext context) {
+    final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+
     return Scaffold(
       backgroundColor: OneAuthTheme.getBackgroundColor(context),
       appBar: const OneAuthAppBar(),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
+      body: OneAuthResponsiveBody(
+        centerVertically: true,
+        footer: OneAuthPrimaryButton(
+          label: 'Enable Biometric',
+          onPressed: _handleEnrollment,
+          isEnabled: !_isEnrolled,
+        ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               'Biometric Verification',
+              textAlign: TextAlign.center,
               style: OneAuthTheme.headingStyle(context),
             ),
             const SizedBox(height: 12),
@@ -126,7 +136,7 @@ class _OneAuthBiometricSetupScreenState extends State<OneAuthBiometricSetupScree
               textAlign: TextAlign.center,
               style: OneAuthTheme.subHeadingStyle(context),
             ),
-            const Spacer(),
+            SizedBox(height: isLandscape ? 24 : 48),
             GestureDetector(
               onTap: _isEnrolled ? null : _handleEnrollment,
               child: AnimatedSwitcher(
@@ -134,25 +144,22 @@ class _OneAuthBiometricSetupScreenState extends State<OneAuthBiometricSetupScree
                 child: Icon(
                   _isEnrolled ? Icons.check_circle : _biometricIcon,
                   key: ValueKey<bool>(_isEnrolled),
-                  size: 120,
+                  size: isLandscape ? 84 : 120,
                   color: _isEnrolled ? Colors.green : Colors.cyan[400],
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
             Text(
               _isEnrolled ? 'Biometric Enabled!' : 'Tap below to enable',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w500,
-                color: _isEnrolled ? Colors.green : OneAuthTheme.getPrimaryTextColor(context),
+                color: _isEnrolled
+                    ? Colors.green
+                    : OneAuthTheme.getPrimaryTextColor(context),
               ),
-            ),
-            const Spacer(),
-            OneAuthPrimaryButton(
-              label: 'Enable Biometric',
-              onPressed: _handleEnrollment,
-              isEnabled: !_isEnrolled,
             ),
           ],
         ),
