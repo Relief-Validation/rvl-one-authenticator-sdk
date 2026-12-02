@@ -1,3 +1,11 @@
+## 0.13.0
+
+* Isolated push flows (`PushFlowType`), added `OneAuthChangeAuthTypePushScreen`, and extracted flow orchestrators for enrollment, auth type change, and transaction verification.
+* Enforced enrollment/transfer guards and added unit tests (`enrollment_transfer_guard_test.dart`, `push_flow_separation_test.dart`).
+* Refactored shared push challenge widgets (`push_challenge_widgets.dart`) and utilities, updated verification push streams, and added controller disposal.
+* Updated API error message formatting, fresh key attestation, push notification handling, and local enrollment data cleanup.
+* Updated `README.md` version reference to `v0.13.0`.
+
 ## 0.12.7
 
 * Updated auth type change flow and completion callbacks.
