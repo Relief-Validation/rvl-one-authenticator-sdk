@@ -6,9 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'secure_id_manager.dart';
 import 'exceptions.dart';
+import 'push_flow_type.dart';
 import '../api/dio_client.dart';
 import '../one_auth_impl.dart';
 import 'env.dart';
@@ -21,6 +21,12 @@ const defaultOneAuthFirebaseOptions = FirebaseOptions(
   projectId: Env.firebaseProjectId,
 );
 
+const String _defaultNotificationIcon = 'ic_one_auth_notification';
+const String _fallbackNotificationIcon = '@mipmap/ic_launcher';
+const String _fcmTokenStorageKey = 'fcm_token';
+const String _actionYesId = 'action_yes';
+const String _actionNoId = 'action_no';
+
 const AndroidNotificationChannel _highImportanceChannel = AndroidNotificationChannel(
   'one_auth_high_importance_channel_v2',
   'High Importance Notifications',
@@ -30,20 +36,29 @@ const AndroidNotificationChannel _highImportanceChannel = AndroidNotificationCha
 
 const List<AndroidNotificationAction> _pushApprovalActions = <AndroidNotificationAction>[
   AndroidNotificationAction(
-    'action_no',
+    _actionNoId,
     'NO',
     titleColor: Color(0xFFE53935), // Red text
     showsUserInterface: true,
     cancelNotification: true,
   ),
   AndroidNotificationAction(
-    'action_yes',
+    _actionYesId,
     'YES',
     titleColor: Color(0xFF0F62FE), // Blue text
     showsUserInterface: true,
     cancelNotification: true,
   ),
 ];
+
+/// Guards against duplicate concurrent execution when a user taps a notification action repeatedly.
+final Set<String> _inFlightActionKeys = <String>{};
+
+void _debugLog(String message) {
+  if (kDebugMode) {
+    debugPrint(message);
+  }
+}
 
 /// Logs the complete raw FCM RemoteMessage object
 void _logRawRemoteMessage(RemoteMessage message, String source) {
@@ -88,92 +103,283 @@ bool _isPushApproval(Map<String, dynamic> data) {
 Map<String, dynamic> _decodePayload(String? payload) {
   if (payload == null || payload.isEmpty) return {};
   try {
-    return jsonDecode(payload) as Map<String, dynamic>;
+    final decoded = jsonDecode(payload);
+    if (decoded is Map<String, dynamic>) {
+      return decoded;
+    }
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    return {};
   } catch (_) {
     return {};
   }
 }
 
-/// Shared handler for a tapped YES/NO notification action, used by every
-/// entry point (foreground, background isolate, and background-tap-to-open).
+/// Shared entry point for a tapped YES/NO notification action.
+/// Routes strictly to the dedicated handler for the resolved [OneAuthPushFlowType].
 Future<void> _handleChallengeAction(String? actionId, String? payload) async {
   final normalized = actionId?.toLowerCase() ?? '';
-  if (normalized != 'action_yes' && normalized != 'action_no') return;
+  if (normalized != _actionYesId && normalized != _actionNoId) return;
 
   final data = _decodePayload(payload);
-  final messageId = data['messageId'] ?? data['message_id'] ?? data['customerUniqueKey'];
-  final txnId = data['txnId'] ?? data['txn_id'] ?? data['transactionId'];
-  final txnHash = data['txnHash'] ?? data['txn_hash'] ?? '';
-  final sessionToken = data['sessionToken'] ?? data['session_token'];
-  final isYes = normalized == 'action_yes';
-  final hasTxn = txnId != null && txnId.toString().isNotEmpty;
+  final isYes = normalized == _actionYesId;
+  final activeFlow = OneAuth().activePushFlow;
+  final flowType = resolveOneAuthPushFlowType(data, activeFlow: activeFlow);
 
-  debugPrint(
-    'OneAuth: ${isYes ? "YES" : "NO"} tapped for '
-        '${hasTxn ? "txnId: $txnId" : "messageId: $messageId"}. '
-        'Invoking ${hasTxn ? "submitTransactionSignature" : "verifyNumberMatching"}...',
-  );
+  final dedupKey = '${flowType.name}:${data['txnId'] ?? data['txn_id'] ?? data['messageId'] ?? data['sessionToken'] ?? ''}:$normalized';
+  if (!_inFlightActionKeys.add(dedupKey)) {
+    _debugLog('OneAuth: Ignoring duplicate in-flight notification action ($dedupKey).');
+    return;
+  }
 
   try {
-    if (hasTxn) {
-      await OneAuth().submitTransactionSignature(
-        txnId: txnId.toString(),
-        txnHash: txnHash.toString(),
-        pin: isYes ? 'PUSH_APPROVED' : 'PUSH_DECLINED',
-        authType: 'PUSH',
-        userResponse: isYes.toString(),
-      );
-    } else if (sessionToken != null && sessionToken.toString().isNotEmpty) {
-      await OneAuth().verifyAuthTypeChange(
-        sessionToken: sessionToken.toString(),
-        customerUniqueKey: (data['customerUniqueKey'] ?? '').toString(),
-        userResponse: isYes.toString(),
-      );
-    } else {
-      await OneAuth().verifyNumberMatching(
-        messageId: messageId?.toString(),
-        preferredAuthenticationType: 'PUSH',
-        userResponse: isYes.toString(),
-        sessionToken: sessionToken?.toString(),
-      );
+    switch (flowType) {
+      case OneAuthPushFlowType.transaction:
+        await _handleTransactionPushAction(data, isYes: isYes);
+        break;
+      case OneAuthPushFlowType.changeAuthType:
+        await _handleChangeAuthTypePushAction(data, isYes: isYes);
+        break;
+      case OneAuthPushFlowType.enrollment:
+        await _handleEnrollmentPushAction(data, isYes: isYes);
+        break;
     }
-    debugPrint('OneAuth: ${isYes ? "YES" : "NO"} action completed successfully.');
-  } catch (e) {
-    final errorMsg = e is OneAuthException ? e.message : e.toString();
-    debugPrint('OneAuth: ${isYes ? "YES" : "NO"} action note: $errorMsg');
-    OneAuth().notifyChallengeReceived({
-      'status': isYes ? 'APPROVED' : 'DECLINED',
-      'userResponse': isYes.toString(),
-      'message': errorMsg,
-      if (hasTxn) 'txnId': txnId,
-      if (messageId != null) 'messageId': messageId,
-      if (sessionToken != null) 'sessionToken': sessionToken,
-    });
+  } finally {
+    _inFlightActionKeys.remove(dedupKey);
   }
 }
 
+/// Dedicated notification-action handler for Transaction Verification (`verifyTransaction`).
+Future<void> _handleTransactionPushAction(
+  Map<String, dynamic> data, {
+  required bool isYes,
+}) async {
+  final txnId = data['txnId'] ?? data['txn_id'] ?? data['transactionId'];
+  final txnHash = data['txnHash'] ?? data['txn_hash'] ?? '';
+
+  if (txnId == null || txnId.toString().isEmpty) {
+    _debugLog('OneAuth [Transaction]: Missing txnId in notification payload.');
+    OneAuth().notifyChallengeReceived(
+      {
+        'status': 'FAILED',
+        'userResponse': isYes.toString(),
+        'message': 'Missing transaction ID in push challenge payload.',
+      },
+      flowType: OneAuthPushFlowType.transaction,
+    );
+    return;
+  }
+
+  _debugLog(
+    'OneAuth [Transaction]: ${isYes ? "YES" : "NO"} tapped for txnId: $txnId. '
+    'Invoking submitTransactionSignature...',
+  );
+
+  try {
+    await OneAuth().submitTransactionSignature(
+      txnId: txnId.toString(),
+      txnHash: txnHash.toString(),
+      pin: isYes ? 'PUSH_APPROVED' : 'PUSH_DECLINED',
+      authType: 'PUSH',
+      userResponse: isYes.toString(),
+    );
+    _debugLog('OneAuth [Transaction]: ${isYes ? "YES" : "NO"} action completed successfully.');
+  } catch (e) {
+    final errorMsg = e is OneAuthException ? e.message : e.toString();
+    _debugLog('OneAuth [Transaction]: ${isYes ? "YES" : "NO"} action failed: $errorMsg');
+    OneAuth().notifyChallengeReceived(
+      {
+        'status': isYes ? 'FAILED' : 'DECLINED',
+        'userResponse': isYes.toString(),
+        'message': errorMsg,
+        'txnId': txnId,
+      },
+      flowType: OneAuthPushFlowType.transaction,
+    );
+  }
+}
+
+/// Dedicated notification-action handler for Enrollment (`startEnrollmentFlow`).
+Future<void> _handleEnrollmentPushAction(
+  Map<String, dynamic> data, {
+  required bool isYes,
+}) async {
+  final messageId = data['messageId'] ?? data['message_id'] ?? data['customerUniqueKey'];
+  final sessionToken = data['sessionToken'] ?? data['session_token'];
+
+  _debugLog(
+    'OneAuth [Enrollment]: ${isYes ? "YES" : "NO"} tapped for messageId: $messageId. '
+    'Invoking verifyNumberMatching...',
+  );
+
+  try {
+    await OneAuth().verifyNumberMatching(
+      messageId: messageId?.toString(),
+      preferredAuthenticationType: 'PUSH',
+      userResponse: isYes.toString(),
+      sessionToken: sessionToken?.toString(),
+    );
+    _debugLog('OneAuth [Enrollment]: ${isYes ? "YES" : "NO"} action completed successfully.');
+  } catch (e) {
+    final errorMsg = e is OneAuthException ? e.message : e.toString();
+    _debugLog('OneAuth [Enrollment]: ${isYes ? "YES" : "NO"} action failed: $errorMsg');
+    OneAuth().notifyChallengeReceived(
+      {
+        'status': isYes ? 'FAILED' : 'DECLINED',
+        'userResponse': isYes.toString(),
+        'message': errorMsg,
+        if (messageId != null) 'messageId': messageId,
+        if (sessionToken != null) 'sessionToken': sessionToken,
+      },
+      flowType: OneAuthPushFlowType.enrollment,
+    );
+  }
+}
+
+/// Dedicated notification-action handler for Change Auth Type (`startChangeAuthTypeFlow`).
+Future<void> _handleChangeAuthTypePushAction(
+  Map<String, dynamic> data, {
+  required bool isYes,
+}) async {
+  final activeCtx = OneAuth().activePushFlowContext;
+  final messageId = data['messageId'] ?? data['message_id'];
+  final sessionToken = (data['sessionToken'] ??
+          data['session_token'] ??
+          (activeCtx?.flowType == OneAuthPushFlowType.changeAuthType ? activeCtx?.sessionToken : null))
+      ?.toString();
+  final customerUniqueKey = (data['customerUniqueKey'] ??
+          data['customer_unique_key'] ??
+          (activeCtx?.flowType == OneAuthPushFlowType.changeAuthType ? activeCtx?.customerUniqueKey : null))
+      ?.toString();
+  final preferredAuthType = (data['preferredAuthenticationType'] ??
+          data['authenticationType'] ??
+          data['authType'] ??
+          (activeCtx?.flowType == OneAuthPushFlowType.changeAuthType
+              ? activeCtx?.preferredAuthenticationType
+              : null) ??
+          'PUSH')
+      .toString();
+
+  _debugLog(
+    'OneAuth [ChangeAuthType]: ${isYes ? "YES" : "NO"} tapped '
+    '(hasActiveListener: ${OneAuth().hasChangeAuthTypePushListeners}).',
+  );
+
+  // If the Change Auth Type push screen is actively listening, forward the user's decision
+  // so OneAuthChangeAuthTypeScreen performs the single /change_confirm API call.
+  if (OneAuth().hasChangeAuthTypePushListeners) {
+    OneAuth().notifyChallengeReceived(
+      {
+        'status': isYes ? 'USER_APPROVED' : 'DECLINED',
+        'userResponse': isYes.toString(),
+        if (messageId != null) 'messageId': messageId,
+        if (sessionToken != null) 'sessionToken': sessionToken,
+        if (customerUniqueKey != null) 'customerUniqueKey': customerUniqueKey,
+        'preferredAuthenticationType': preferredAuthType,
+      },
+      flowType: OneAuthPushFlowType.changeAuthType,
+    );
+    return;
+  }
+
+  // Fallback when no UI screen is listening: confirm directly if session info is available.
+  if (!isYes) {
+    OneAuth().notifyChallengeReceived(
+      {
+        'status': 'DECLINED',
+        'userResponse': 'false',
+        if (messageId != null) 'messageId': messageId,
+        if (sessionToken != null) 'sessionToken': sessionToken,
+      },
+      flowType: OneAuthPushFlowType.changeAuthType,
+    );
+    return;
+  }
+
+  if (sessionToken == null ||
+      sessionToken.isEmpty ||
+      customerUniqueKey == null ||
+      customerUniqueKey.isEmpty) {
+    OneAuth().notifyChallengeReceived(
+      {
+        'status': 'FAILED',
+        'userResponse': isYes.toString(),
+        'message': 'Missing active change auth type session context.',
+      },
+      flowType: OneAuthPushFlowType.changeAuthType,
+    );
+    return;
+  }
+
+  try {
+    final res = await OneAuth().confirmAuthTypeChange(
+      sessionToken: sessionToken,
+      customerUniqueKey: customerUniqueKey,
+      preferredAuthenticationType: preferredAuthType,
+      userResponse: 'true',
+    );
+    OneAuth().notifyChallengeReceived(
+      {
+        ...res,
+        'status': 'VERIFIED',
+        'userResponse': 'true',
+        'sessionToken': sessionToken,
+        'preferredAuthenticationType': preferredAuthType,
+      },
+      flowType: OneAuthPushFlowType.changeAuthType,
+    );
+  } catch (e) {
+    final errorMsg = e is OneAuthException ? e.message : e.toString();
+    _debugLog('OneAuth [ChangeAuthType]: confirmAuthTypeChange failed: $errorMsg');
+    OneAuth().notifyChallengeReceived(
+      {
+        'status': 'FAILED',
+        'userResponse': isYes.toString(),
+        'message': errorMsg,
+        'sessionToken': sessionToken,
+      },
+      flowType: OneAuthPushFlowType.changeAuthType,
+    );
+  }
+}
+
+/// Computes a deterministic 32-bit FNV-1a hash consistent across Dart isolates.
+int _deterministicHash(String input) {
+  const int fnvPrime = 0x01000193;
+  int hash = 0x811c9dc5;
+  for (final codeUnit in input.codeUnits) {
+    hash ^= codeUnit;
+    hash = (hash * fnvPrime) & 0xFFFFFFFF;
+  }
+  return hash & 0x7FFFFFFF;
+}
+
 /// Calculates a deterministic notification ID based on challenge payload parameters,
-/// preventing duplicate stacked notification cards when the server sends multiple FCM messages.
+/// preventing duplicate stacked notification cards across foreground and background isolates.
 int _getChallengeNotificationId(Map<String, dynamic> data) {
   final key = data['txnId'] ??
       data['txn_id'] ??
-      data['customerUniqueKey'] ??
+      data['transactionId'] ??
       data['messageId'] ??
+      data['message_id'] ??
+      data['customerUniqueKey'] ??
       data['action'] ??
       'one_auth_challenge';
-  return key.toString().hashCode.abs() % 100000;
+  return _deterministicHash(key.toString()) % 100000;
 }
 
 /// Builds the platform notification details for a challenge push, reusing the
 /// shared high-importance channel, BigTextStyleInformation expansion, and YES/NO actions when applicable.
 NotificationDetails _buildChallengeNotificationDetails(
   Map<String, dynamic> data, {
-  String icon = 'ic_one_auth_notification',
+  String icon = _defaultNotificationIcon,
   String? title,
   String? body,
 }) {
-  final contentTitle = title ?? data['title'] ?? 'Authentication Request';
-  final contentBody = body ?? data['body'] ?? data['message'] ?? 'Please confirm your authentication request.';
+  final contentTitle = title ?? data['title']?.toString() ?? 'Authentication Request';
+  final contentBody =
+      body ?? data['body']?.toString() ?? data['message']?.toString() ?? 'Please confirm your authentication request.';
 
   return NotificationDetails(
     android: AndroidNotificationDetails(
@@ -189,10 +395,15 @@ NotificationDetails _buildChallengeNotificationDetails(
         contentBody,
         contentTitle: contentTitle,
         summaryText: 'OneAuth Verification',
-        htmlFormatContentTitle: true,
-        htmlFormatBigText: true,
-        htmlFormatSummaryText: true,
+        htmlFormatContentTitle: false,
+        htmlFormatBigText: false,
+        htmlFormatSummaryText: false,
       ),
+    ),
+    iOS: const DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
     ),
   );
 }
@@ -206,22 +417,33 @@ Future<void> _showNotificationWithFallback(
   String body,
   Map<String, dynamic> data,
 ) async {
+  final encodedPayload = jsonEncode(data);
   try {
     await notificationsPlugin.show(
       id,
       title,
       body,
-      _buildChallengeNotificationDetails(data, icon: 'ic_one_auth_notification', title: title, body: body),
-      payload: jsonEncode(data),
+      _buildChallengeNotificationDetails(
+        data,
+        icon: _defaultNotificationIcon,
+        title: title,
+        body: body,
+      ),
+      payload: encodedPayload,
     );
-  } catch (e) {
+  } catch (_) {
     try {
       await notificationsPlugin.show(
         id,
         title,
         body,
-        _buildChallengeNotificationDetails(data, icon: '@mipmap/ic_launcher', title: title, body: body),
-        payload: jsonEncode(data),
+        _buildChallengeNotificationDetails(
+          data,
+          icon: _fallbackNotificationIcon,
+          title: title,
+          body: body,
+        ),
+        payload: encodedPayload,
       );
     } catch (err) {
       debugPrint('OneAuth SDK: Local notification error: $err');
@@ -229,11 +451,44 @@ Future<void> _showNotificationWithFallback(
   }
 }
 
+Future<bool> _initializeLocalNotificationsWithFallback(
+  FlutterLocalNotificationsPlugin notificationsPlugin, {
+  DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+  DidReceiveBackgroundNotificationResponseCallback? onDidReceiveBackgroundNotificationResponse,
+}) async {
+  const darwinInitSettings = DarwinInitializationSettings(
+    requestAlertPermission: false,
+    requestBadgePermission: false,
+    requestSoundPermission: false,
+  );
+
+  for (final icon in const [_defaultNotificationIcon, _fallbackNotificationIcon]) {
+    try {
+      final initSettings = InitializationSettings(
+        android: AndroidInitializationSettings(icon),
+        iOS: darwinInitSettings,
+      );
+      await notificationsPlugin.initialize(
+        initSettings,
+        onDidReceiveNotificationResponse: onDidReceiveNotificationResponse,
+        onDidReceiveBackgroundNotificationResponse: onDidReceiveBackgroundNotificationResponse,
+      );
+      final androidPlugin = notificationsPlugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(_highImportanceChannel);
+      return true;
+    } catch (e) {
+      _debugLog('OneAuth SDK: Local notification init failed with icon "$icon": $e');
+    }
+  }
+  return false;
+}
+
 /// Top-level entry point required by flutter_local_notifications for handling
 /// a notification-action tap while the app is backgrounded/terminated.
 @pragma('vm:entry-point')
 void _oneAuthBackgroundNotificationResponseHandler(NotificationResponse response) {
-  _handleChallengeAction(response.actionId, response.payload);
+  unawaited(_handleChallengeAction(response.actionId, response.payload));
 }
 
 /// Isolated Top-Level Background Message Handler required by FCM
@@ -248,22 +503,28 @@ Future<void> _oneAuthBackgroundMessageHandler(RemoteMessage message) async {
   if (message.notification == null && message.data.isNotEmpty) {
     try {
       final localNotifications = FlutterLocalNotificationsPlugin();
-      const androidInitSettings = AndroidInitializationSettings('ic_one_auth_notification');
-      const initSettings = InitializationSettings(android: androidInitSettings);
-      await localNotifications.initialize(
-        initSettings,
+      await _initializeLocalNotificationsWithFallback(
+        localNotifications,
         onDidReceiveBackgroundNotificationResponse: _oneAuthBackgroundNotificationResponseHandler,
       );
 
-      final title = message.data['title'] ?? 'OneAuth Challenge';
-      final body = message.data['body'] ?? message.data['message'] ?? 'Approve login request?';
+      final flowType = resolveOneAuthPushFlowType(message.data);
+      final enrichedData = <String, dynamic>{
+        ...message.data,
+        '__oneAuthFlowType': flowType.name,
+      };
+
+      final title = message.data['title']?.toString() ?? 'OneAuth Challenge';
+      final body = message.data['body']?.toString() ??
+          message.data['message']?.toString() ??
+          'Approve login request?';
 
       await _showNotificationWithFallback(
         localNotifications,
-        _getChallengeNotificationId(message.data),
+        _getChallengeNotificationId(enrichedData),
         title,
         body,
-        message.data,
+        enrichedData,
       );
     } catch (e) {
       debugPrint('OneAuth SDK: Background Local Notification error: $e');
@@ -271,22 +532,119 @@ Future<void> _oneAuthBackgroundMessageHandler(RemoteMessage message) async {
   }
 }
 
-/// Manages all Firebase Cloud Messaging (FCM) operations for the OneAuth SDK.
+/// Manages all Firebase Cloud Messaging (FCM) operations for the OneAuth SDK,
+/// with isolated routing and streams for Enrollment, Change Auth Type, and Transaction Verification.
 class OneAuthPushManager {
   FirebaseMessaging get _fcm => FirebaseMessaging.instance;
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
   final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
+
   final StreamController<Map<String, dynamic>> _challengeStreamController =
-  StreamController<Map<String, dynamic>>.broadcast();
+      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _enrollmentChallengeController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _changeAuthTypeChallengeController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _transactionChallengeController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  StreamSubscription<String>? _tokenRefreshSubscription;
+  StreamSubscription<RemoteMessage>? _onMessageSubscription;
+  StreamSubscription<RemoteMessage>? _onMessageOpenedAppSubscription;
+
+  bool _isInitialized = false;
+  FirebaseOptions? _firebaseOptions;
+  OneAuthActivePushFlowContext? _activeFlowContext;
 
   Map<String, dynamic>? _latestChallengeData;
+  Map<String, dynamic>? _latestEnrollmentChallengeData;
+  Map<String, dynamic>? _latestChangeAuthTypeChallengeData;
+  Map<String, dynamic>? _latestTransactionChallengeData;
 
-  /// Stream of incoming transaction challenge push notification payloads
+  /// Unified stream of incoming push challenge payloads across all flows (kept for backward compatibility).
   Stream<Map<String, dynamic>> get onPushChallengeReceived =>
       _challengeStreamController.stream;
 
-  /// Retrieves the most recent push challenge payload received by the SDK.
+  /// Stream of push challenge payloads routed specifically to the Enrollment flow.
+  Stream<Map<String, dynamic>> get onEnrollmentChallengeReceived =>
+      _enrollmentChallengeController.stream;
+
+  /// Stream of push challenge payloads routed specifically to the Change Auth Type flow.
+  Stream<Map<String, dynamic>> get onChangeAuthTypeChallengeReceived =>
+      _changeAuthTypeChallengeController.stream;
+
+  /// Stream of push challenge payloads routed specifically to the Transaction Verification flow.
+  Stream<Map<String, dynamic>> get onTransactionChallengeReceived =>
+      _transactionChallengeController.stream;
+
+  /// Whether a UI screen is currently subscribed to Change Auth Type push challenges.
+  bool get hasChangeAuthTypeListeners => _changeAuthTypeChallengeController.hasListener;
+
+  /// Retrieves the most recent push challenge payload received across any flow.
   Map<String, dynamic>? get latestChallengeData => _latestChallengeData;
+
+  /// Retrieves the most recent push challenge payload for Enrollment.
+  Map<String, dynamic>? get latestEnrollmentChallengeData => _latestEnrollmentChallengeData;
+
+  /// Retrieves the most recent push challenge payload for Change Auth Type.
+  Map<String, dynamic>? get latestChangeAuthTypeChallengeData => _latestChangeAuthTypeChallengeData;
+
+  /// Retrieves the most recent push challenge payload for Transaction Verification.
+  Map<String, dynamic>? get latestTransactionChallengeData => _latestTransactionChallengeData;
+
+  /// Currently active interactive push flow, if any.
+  OneAuthPushFlowType? get activeFlow => _activeFlowContext?.flowType;
+
+  /// Full metadata for the currently active interactive push flow, if any.
+  OneAuthActivePushFlowContext? get activeFlowContext => _activeFlowContext;
+
+  /// Marks a flow as currently active so ambiguous push payloads route to it cleanly.
+  void setActiveFlow(
+    OneAuthPushFlowType flowType, {
+    String? sessionToken,
+    String? customerUniqueKey,
+    String? preferredAuthenticationType,
+    String? txnId,
+  }) {
+    _activeFlowContext = OneAuthActivePushFlowContext(
+      flowType: flowType,
+      sessionToken: sessionToken,
+      customerUniqueKey: customerUniqueKey,
+      preferredAuthenticationType: preferredAuthenticationType,
+      txnId: txnId,
+    );
+    _debugLog('OneAuth SDK: Active push flow set to ${flowType.name}.');
+  }
+
+  /// Clears the active push flow. If [expectedFlow] is provided, only clears if it matches.
+  void clearActiveFlow([OneAuthPushFlowType? expectedFlow]) {
+    if (expectedFlow == null || _activeFlowContext?.flowType == expectedFlow) {
+      _debugLog('OneAuth SDK: Active push flow cleared (${_activeFlowContext?.flowType.name}).');
+      _activeFlowContext = null;
+    }
+  }
+
+  /// Clears cached latest challenge data for a specific flow or all flows.
+  void clearLatestChallengeData([OneAuthPushFlowType? flowType]) {
+    if (flowType == null) {
+      _latestChallengeData = null;
+      _latestEnrollmentChallengeData = null;
+      _latestChangeAuthTypeChallengeData = null;
+      _latestTransactionChallengeData = null;
+      return;
+    }
+    switch (flowType) {
+      case OneAuthPushFlowType.enrollment:
+        _latestEnrollmentChallengeData = null;
+        break;
+      case OneAuthPushFlowType.changeAuthType:
+        _latestChangeAuthTypeChallengeData = null;
+        break;
+      case OneAuthPushFlowType.transaction:
+        _latestTransactionChallengeData = null;
+        break;
+    }
+  }
 
   /// Requests notification permissions for FCM and push challenges.
   Future<NotificationSettings> requestNotificationPermission() async {
@@ -294,7 +652,7 @@ class OneAuthPushManager {
       // 1. Ensure Firebase app is initialized first before calling messaging APIs
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp(
-          options: defaultOneAuthFirebaseOptions,
+          options: _firebaseOptions ?? defaultOneAuthFirebaseOptions,
         );
       }
 
@@ -321,36 +679,39 @@ class OneAuthPushManager {
     required DioClient dioClient,
     FirebaseOptions? firebaseOptions,
   }) async {
+    if (_isInitialized) {
+      _debugLog('OneAuth SDK: PushManager already initialized.');
+      return;
+    }
+    _firebaseOptions = firebaseOptions ?? _firebaseOptions;
+
     try {
       // 1. Initialize Firebase if not already initialized by host application
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp(
-          options: firebaseOptions ?? defaultOneAuthFirebaseOptions,
+          options: _firebaseOptions ?? defaultOneAuthFirebaseOptions,
         );
       }
 
-      // 2. Initialize Local Notifications Plugin & High Importance Channel
-      const androidInitSettings = AndroidInitializationSettings('ic_one_auth_notification');
-      const initSettings = InitializationSettings(android: androidInitSettings);
-      await _localNotifications.initialize(
-        initSettings,
-        onDidReceiveNotificationResponse: (NotificationResponse response) {
-          debugPrint('OneAuth: Local Notification tapped: actionId=${response.actionId}, payload=${response.payload}');
-          if (response.actionId != null && response.actionId!.isNotEmpty) {
-            _handleChallengeAction(response.actionId, response.payload);
-          } else {
-            final data = _decodePayload(response.payload);
-            if (data.isNotEmpty) {
-              OneAuth().notifyChallengeReceived(data);
-            }
-          }
-        },
+      // 2. Initialize Local Notifications Plugin & High Importance Channel (isolated so FCM still works on failure)
+      final localNotificationsReady = await _initializeLocalNotificationsWithFallback(
+        _localNotifications,
+        onDidReceiveNotificationResponse: _handleLocalNotificationResponse,
         onDidReceiveBackgroundNotificationResponse: _oneAuthBackgroundNotificationResponseHandler,
       );
 
-      final androidPlugin = _localNotifications.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-      await androidPlugin?.createNotificationChannel(_highImportanceChannel);
+      // 3. Handle cold-start launch triggered by tapping a local notification or its action button
+      if (localNotificationsReady) {
+        try {
+          final launchDetails = await _localNotifications.getNotificationAppLaunchDetails();
+          if (launchDetails?.didNotificationLaunchApp == true &&
+              launchDetails?.notificationResponse != null) {
+            _handleLocalNotificationResponse(launchDetails!.notificationResponse!);
+          }
+        } catch (e) {
+          _debugLog('OneAuth SDK: Error reading notification launch details: $e');
+        }
+      }
 
       // Disable default FCM foreground alert so flutter_local_notifications handles single banner with action buttons
       await _fcm.setForegroundNotificationPresentationOptions(
@@ -359,58 +720,135 @@ class OneAuthPushManager {
         sound: false,
       );
 
-      // 3. Register Top-Level Background Handler
+      // 4. Register Top-Level Background Handler
       FirebaseMessaging.onBackgroundMessage(_oneAuthBackgroundMessageHandler);
 
-      // 4. Sync FCM Token with OneAuth Server
+      // 5. Sync FCM Token with OneAuth Server
       await syncFcmToken(dioClient);
 
-      // 5. Auto-sync on Token Refresh
-      _fcm.onTokenRefresh.listen((newToken) async {
+      // 6. Auto-sync on Token Refresh
+      await _tokenRefreshSubscription?.cancel();
+      _tokenRefreshSubscription = _fcm.onTokenRefresh.listen((newToken) async {
         debugPrint('OneAuth SDK: FCM Token refreshed.');
-        await _secureStorage.write(key: 'fcm_token', value: newToken);
+        await _secureStorage.write(key: _fcmTokenStorageKey, value: newToken);
         await _uploadToken(dioClient, newToken);
       });
 
-      // 7. Foreground Push Handler (Triggers local heads-up banner)
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
+      // 7. Foreground Push Handler (Triggers local heads-up banner & routes to flow stream)
+      await _onMessageSubscription?.cancel();
+      _onMessageSubscription = FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
         _logRawRemoteMessage(message, 'Foreground');
 
-        final notification = message.notification;
-        final title = notification?.title ?? message.data['title'] ?? 'OneAuth Challenge';
-        final body = notification?.body ?? message.data['body'] ?? message.data['message'] ?? 'Approve login request?';
+        final flowType = resolveOneAuthPushFlowType(
+          message.data,
+          activeFlow: _activeFlowContext?.flowType,
+        );
+        final enrichedData = _enrichPayloadForFlow(message.data, flowType);
 
-        try {
-          await _showNotificationWithFallback(
-            _localNotifications,
-            _getChallengeNotificationId(message.data),
-            title,
-            body,
-            message.data,
-          );
-          debugPrint('OneAuth SDK: Local notification displayed for message ${message.messageId}.');
-        } catch (e) {
-          debugPrint('OneAuth SDK: Error displaying local notification in foreground: $e');
+        final notification = message.notification;
+        final title = notification?.title ?? enrichedData['title']?.toString() ?? 'OneAuth Challenge';
+        final body = notification?.body ??
+            enrichedData['body']?.toString() ??
+            enrichedData['message']?.toString() ??
+            'Approve login request?';
+
+        if (localNotificationsReady) {
+          try {
+            await _showNotificationWithFallback(
+              _localNotifications,
+              _getChallengeNotificationId(enrichedData),
+              title,
+              body,
+              enrichedData,
+            );
+            _debugLog('OneAuth SDK: Local notification displayed for message ${message.messageId} (${flowType.name}).');
+          } catch (e) {
+            debugPrint('OneAuth SDK: Error displaying local notification in foreground: $e');
+          }
         }
 
-        _processPushData(message.data);
+        _processPushData(enrichedData, flowType: flowType);
       });
 
       // 8. Background Notification Tap Handler
-      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+      await _onMessageOpenedAppSubscription?.cancel();
+      _onMessageOpenedAppSubscription = FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
         _logRawRemoteMessage(message, 'Opened from Background');
-        _processPushData(message.data);
+        final flowType = resolveOneAuthPushFlowType(
+          message.data,
+          activeFlow: _activeFlowContext?.flowType,
+        );
+        _processPushData(_enrichPayloadForFlow(message.data, flowType), flowType: flowType);
       });
 
       // 9. Terminated App Launch Handler
       final initialMessage = await _fcm.getInitialMessage();
       if (initialMessage != null) {
         _logRawRemoteMessage(initialMessage, 'Launched from Terminated');
-        _processPushData(initialMessage.data);
+        final flowType = resolveOneAuthPushFlowType(
+          initialMessage.data,
+          activeFlow: _activeFlowContext?.flowType,
+        );
+        _processPushData(_enrichPayloadForFlow(initialMessage.data, flowType), flowType: flowType);
       }
+
+      _isInitialized = true;
     } catch (e) {
       debugPrint('OneAuth SDK: FCM Push Initialization failed or skipped: $e');
     }
+  }
+
+  void _handleLocalNotificationResponse(NotificationResponse response) {
+    _debugLog('OneAuth: Local Notification tapped: actionId=${response.actionId}');
+    if (response.actionId != null && response.actionId!.isNotEmpty) {
+      unawaited(_handleChallengeAction(response.actionId, response.payload));
+      return;
+    }
+
+    final data = _decodePayload(response.payload);
+    if (data.isNotEmpty) {
+      final flowType = resolveOneAuthPushFlowType(data, activeFlow: _activeFlowContext?.flowType);
+      // Avoid re-emitting if the exact foreground screen for this flow is already active
+      if (_activeFlowContext?.flowType == flowType) {
+        _debugLog('OneAuth: Notification banner tapped while ${flowType.name} flow is already active.');
+        return;
+      }
+      notifyChallengeReceived(data, flowType: flowType);
+    }
+  }
+
+  Map<String, dynamic> _enrichPayloadForFlow(
+    Map<String, dynamic> rawData,
+    OneAuthPushFlowType flowType,
+  ) {
+    final enriched = <String, dynamic>{
+      ...rawData,
+      '__oneAuthFlowType': flowType.name,
+      'flowType': rawData['flowType'] ?? flowType.name,
+    };
+
+    final activeCtx = _activeFlowContext;
+    if (activeCtx != null && activeCtx.flowType == flowType) {
+      if (flowType == OneAuthPushFlowType.changeAuthType) {
+        if (enriched['sessionToken'] == null &&
+            enriched['session_token'] == null &&
+            activeCtx.sessionToken != null) {
+          enriched['sessionToken'] = activeCtx.sessionToken;
+        }
+        if (enriched['customerUniqueKey'] == null &&
+            enriched['customer_unique_key'] == null &&
+            activeCtx.customerUniqueKey != null) {
+          enriched['customerUniqueKey'] = activeCtx.customerUniqueKey;
+        }
+        if (enriched['preferredAuthenticationType'] == null &&
+            enriched['authenticationType'] == null &&
+            enriched['authType'] == null &&
+            activeCtx.preferredAuthenticationType != null) {
+          enriched['preferredAuthenticationType'] = activeCtx.preferredAuthenticationType;
+        }
+      }
+    }
+    return enriched;
   }
 
   /// Retrieves the stored FCM token or fetches a fresh one from Firebase Messaging and stores it.
@@ -423,7 +861,7 @@ class OneAuthPushManager {
     try {
       final token = await _fcm.getToken();
       if (token != null && token.isNotEmpty) {
-        await _secureStorage.write(key: 'fcm_token', value: token);
+        await _secureStorage.write(key: _fcmTokenStorageKey, value: token);
         return token;
       }
     } catch (e) {
@@ -434,7 +872,7 @@ class OneAuthPushManager {
 
   /// Retrieves the stored FCM token from secure storage.
   Future<String?> getStoredFcmToken() async {
-    return await _secureStorage.read(key: 'fcm_token');
+    return await _secureStorage.read(key: _fcmTokenStorageKey);
   }
 
   Future<void> syncFcmToken(DioClient dioClient) async {
@@ -454,36 +892,108 @@ class OneAuthPushManager {
           'deviceUuid': deviceUuid,
         },
       );
-      debugPrint('OneAuth SDK: FCM token synced with server (deviceUuid: $deviceUuid).');
+      _debugLog('OneAuth SDK: FCM token synced with server.');
     } catch (e) {
       debugPrint('OneAuth SDK: Failed to sync FCM token to server: $e');
     }
   }
 
-  void _processPushData(Map<String, dynamic> data) {
+  bool _isChallengePayload(Map<String, dynamic> data) {
+    return data.containsKey('txnId') ||
+        data.containsKey('txn_id') ||
+        data.containsKey('transactionId') ||
+        data.containsKey('txnHash') ||
+        data.containsKey('txn_hash') ||
+        data.containsKey('numberMatchingCode') ||
+        data.containsKey('number_matching_code') ||
+        data.containsKey('action') ||
+        data.containsKey('authenticationType') ||
+        data.containsKey('preferredAuthenticationType') ||
+        data.containsKey('authType') ||
+        data.containsKey('messageId') ||
+        data.containsKey('message_id') ||
+        data.containsKey('sessionToken') ||
+        data.containsKey('session_token') ||
+        data.containsKey('status');
+  }
+
+  void _processPushData(
+    Map<String, dynamic> data, {
+    OneAuthPushFlowType? flowType,
+  }) {
     if (data.isEmpty) {
-      debugPrint('OneAuth SDK: Data payload is empty. If testing from Firebase Console, add Key-Value pairs under "Additional options -> Custom data" (e.g. txnId, txnHash).');
+      _debugLog(
+        'OneAuth SDK: Data payload is empty. If testing from Firebase Console, '
+        'add Key-Value pairs under "Additional options -> Custom data" (e.g. txnId, txnHash).',
+      );
       return;
     }
 
-    if (data.containsKey('txnId') ||
-        data.containsKey('txnHash') ||
-        data.containsKey('numberMatchingCode') ||
-        data.containsKey('action') ||
-        data.containsKey('authenticationType')) {
-      debugPrint('OneAuth SDK: Emitting FCM Challenge Payload.');
-      _latestChallengeData = data;
-      _challengeStreamController.add(data);
+    if (_isChallengePayload(data)) {
+      final resolvedFlow =
+          flowType ?? resolveOneAuthPushFlowType(data, activeFlow: _activeFlowContext?.flowType);
+      _debugLog('OneAuth SDK: Emitting FCM Challenge Payload for flow ${resolvedFlow.name}.');
+      _emitToFlow(data, resolvedFlow);
     }
   }
 
-  void notifyChallengeReceived(Map<String, dynamic> data) {
-    debugPrint('OneAuth SDK: Emitting Notification/Verify Payload.');
-    _latestChallengeData = data;
-    _challengeStreamController.add(data);
+  void notifyChallengeReceived(
+    Map<String, dynamic> data, {
+    OneAuthPushFlowType? flowType,
+  }) {
+    final resolvedFlow =
+        flowType ?? resolveOneAuthPushFlowType(data, activeFlow: _activeFlowContext?.flowType);
+    _debugLog('OneAuth SDK: Emitting Notification/Verify Payload for flow ${resolvedFlow.name}.');
+    _emitToFlow(data, resolvedFlow);
+  }
+
+  void _emitToFlow(Map<String, dynamic> data, OneAuthPushFlowType flowType) {
+    final taggedData = <String, dynamic>{
+      ...data,
+      '__oneAuthFlowType': flowType.name,
+      'flowType': data['flowType'] ?? flowType.name,
+    };
+
+    _latestChallengeData = taggedData;
+    if (!_challengeStreamController.isClosed) {
+      _challengeStreamController.add(taggedData);
+    }
+
+    switch (flowType) {
+      case OneAuthPushFlowType.enrollment:
+        _latestEnrollmentChallengeData = taggedData;
+        if (!_enrollmentChallengeController.isClosed) {
+          _enrollmentChallengeController.add(taggedData);
+        }
+        break;
+      case OneAuthPushFlowType.changeAuthType:
+        _latestChangeAuthTypeChallengeData = taggedData;
+        if (!_changeAuthTypeChallengeController.isClosed) {
+          _changeAuthTypeChallengeController.add(taggedData);
+        }
+        break;
+      case OneAuthPushFlowType.transaction:
+        _latestTransactionChallengeData = taggedData;
+        if (!_transactionChallengeController.isClosed) {
+          _transactionChallengeController.add(taggedData);
+        }
+        break;
+    }
   }
 
   void dispose() {
-    _challengeStreamController.close();
+    _tokenRefreshSubscription?.cancel();
+    _onMessageSubscription?.cancel();
+    _onMessageOpenedAppSubscription?.cancel();
+    _tokenRefreshSubscription = null;
+    _onMessageSubscription = null;
+    _onMessageOpenedAppSubscription = null;
+    _isInitialized = false;
+    _activeFlowContext = null;
+
+    if (!_challengeStreamController.isClosed) _challengeStreamController.close();
+    if (!_enrollmentChallengeController.isClosed) _enrollmentChallengeController.close();
+    if (!_changeAuthTypeChallengeController.isClosed) _changeAuthTypeChallengeController.close();
+    if (!_transactionChallengeController.isClosed) _transactionChallengeController.close();
   }
 }

@@ -12,18 +12,17 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'one_auth_interface.dart';
-import 'core/utils.dart';
 import 'models/user.dart';
 import 'api/dio_client.dart';
 import 'core/env.dart';
 import 'core/exceptions.dart';
 import 'core/csr_manager.dart';
+import 'core/push_flow_type.dart';
 import 'core/push_manager.dart';
 import 'core/secure_id_manager.dart';
 import 'core/security_service.dart';
 import 'core/transaction_hash_service.dart';
-import 'screens/screens.dart';
-import 'widgets/snack_bar.dart';
+import 'flows/flows.dart';
 import 'package:freerasp/freerasp.dart';
 
 class OneAuth implements OneAuthInterface {
@@ -64,6 +63,10 @@ class OneAuth implements OneAuthInterface {
   }
 
   final OneAuthPushManager _pushManager = OneAuthPushManager();
+  late final OneAuthEnrollmentFlow _enrollmentFlow = OneAuthEnrollmentFlow(this);
+  late final OneAuthChangeAuthTypeFlow _changeAuthTypeFlow = OneAuthChangeAuthTypeFlow(this);
+  late final OneAuthTransactionVerificationFlow _transactionVerificationFlow =
+      OneAuthTransactionVerificationFlow(this);
   GlobalKey<NavigatorState>? _navigatorKey;
 
   bool _isInitialized = false;
@@ -80,8 +83,30 @@ class OneAuth implements OneAuthInterface {
   GlobalKey<NavigatorState>? get navigatorKey => _navigatorKey;
 
   @override
+  OneAuthEnrollmentFlow get enrollmentFlow => _enrollmentFlow;
+
+  @override
+  OneAuthChangeAuthTypeFlow get changeAuthTypeFlow => _changeAuthTypeFlow;
+
+  @override
+  OneAuthTransactionVerificationFlow get transactionVerificationFlow =>
+      _transactionVerificationFlow;
+
+  @override
   Stream<Map<String, dynamic>> get onPushChallengeReceived =>
       _pushManager.onPushChallengeReceived;
+
+  @override
+  Stream<Map<String, dynamic>> get onEnrollmentChallengeReceived =>
+      _pushManager.onEnrollmentChallengeReceived;
+
+  @override
+  Stream<Map<String, dynamic>> get onChangeAuthTypeChallengeReceived =>
+      _pushManager.onChangeAuthTypeChallengeReceived;
+
+  @override
+  Stream<Map<String, dynamic>> get onTransactionChallengeReceived =>
+      _pushManager.onTransactionChallengeReceived;
 
   @override
   Future<void> requestNotificationPermission() async {
@@ -165,8 +190,115 @@ class OneAuth implements OneAuthInterface {
   }
 
   @override
-  void notifyChallengeReceived(Map<String, dynamic> data) =>
-      _pushManager.notifyChallengeReceived(data);
+  void notifyChallengeReceived(
+    Map<String, dynamic> data, {
+    OneAuthPushFlowType? flowType,
+  }) =>
+      _pushManager.notifyChallengeReceived(data, flowType: flowType);
+
+  /// Currently active push flow type, if an interactive push screen is open.
+  OneAuthPushFlowType? get activePushFlow => _pushManager.activeFlow;
+
+  /// Currently active push flow metadata context, if any.
+  OneAuthActivePushFlowContext? get activePushFlowContext =>
+      _pushManager.activeFlowContext;
+
+  /// Whether a Change Auth Type UI screen is currently subscribed to push events.
+  bool get hasChangeAuthTypePushListeners => _pushManager.hasChangeAuthTypeListeners;
+
+  /// Marks an interactive push flow as active so incoming push events route to it cleanly.
+  void setActivePushFlow(
+    OneAuthPushFlowType flowType, {
+    String? sessionToken,
+    String? customerUniqueKey,
+    String? preferredAuthenticationType,
+    String? txnId,
+  }) =>
+      _pushManager.setActiveFlow(
+        flowType,
+        sessionToken: sessionToken,
+        customerUniqueKey: customerUniqueKey,
+        preferredAuthenticationType: preferredAuthenticationType,
+        txnId: txnId,
+      );
+
+  /// Clears active push flow tracking.
+  void clearActivePushFlow([OneAuthPushFlowType? expectedFlow]) =>
+      _pushManager.clearActiveFlow(expectedFlow);
+
+  /// Clears cached push challenge payload for a specific flow or all flows.
+  void clearLatestChallengeData([OneAuthPushFlowType? flowType]) =>
+      _pushManager.clearLatestChallengeData(flowType);
+
+  /// Ensures SDK initialization and optional user token setup for any flow module.
+  Future<void> ensureInitializedForFlow({String? token}) async {
+    if (!_isInitialized) {
+      await initialize();
+    }
+    if (token != null && token.isNotEmpty) {
+      setUserToken(token);
+    }
+  }
+
+  /// Stores the most recent transaction request payload for transaction signing.
+  void setLastTransactionRequest(Map<String, dynamic> transactionRequest) {
+    _lastTransactionRequest = transactionRequest;
+  }
+
+  /// Returns true when local enrollment certificate data has been persisted.
+  Future<bool> hasPersistedEnrollment() async {
+    final certSerial = await _secureStorage.read(key: 'certificate_serial');
+    final issuedCert = await _secureStorage.read(key: 'issued_certificate');
+    return (certSerial != null && certSerial.isNotEmpty) ||
+        (issuedCert != null && issuedCert.isNotEmpty);
+  }
+
+  /// Clears any unverified pending enrollment data from memory and secure storage.
+  Future<void> clearPendingEnrollment() async {
+    _pendingEnrollmentData = null;
+    await _secureStorage.delete(key: 'pending_enrollment_data');
+  }
+
+  bool _hasCertificateMaterial(Map<String, dynamic> responseData) {
+    final nested = responseData['data'] is Map
+        ? Map<String, dynamic>.from(responseData['data'] as Map)
+        : null;
+    final data = nested ?? responseData;
+    final issuedCert = data['certificatePem'] ?? data['certificate_pem'];
+    final certSerial = data['certificateSerial'] ?? data['certificate_serial'];
+    return (issuedCert != null && issuedCert.toString().isNotEmpty) ||
+        (certSerial != null && certSerial.toString().isNotEmpty);
+  }
+
+  bool _isEnrollmentResponseFailure(Map<String, dynamic> responseData) {
+    final nested = responseData['data'] is Map
+        ? Map<String, dynamic>.from(responseData['data'] as Map)
+        : null;
+    final effective = nested ?? responseData;
+
+    if (responseData['success'] == false ||
+        responseData['verified'] == false ||
+        responseData['enrolled'] == false ||
+        responseData['valid'] == false ||
+        effective['success'] == false ||
+        effective['verified'] == false ||
+        effective['enrolled'] == false ||
+        effective['valid'] == false) {
+      return true;
+    }
+
+    final rawStatus =
+        (responseData['status'] ?? effective['status'])?.toString().trim().toUpperCase();
+    return rawStatus == 'FAILED' ||
+        rawStatus == 'DECLINED' ||
+        rawStatus == 'DENIED' ||
+        rawStatus == 'REJECTED' ||
+        rawStatus == 'EXPIRED' ||
+        rawStatus == 'CANCELLED' ||
+        rawStatus == 'CANCELED' ||
+        rawStatus == 'ERROR' ||
+        rawStatus == 'INVALID';
+  }
 
   @override
   String? get nonceBase64 => _nonceBase64;
@@ -174,6 +306,18 @@ class OneAuth implements OneAuthInterface {
   @override
   Map<String, dynamic>? get latestPushChallengeData =>
       _pushManager.latestChallengeData;
+
+  @override
+  Map<String, dynamic>? get latestEnrollmentChallengeData =>
+      _pushManager.latestEnrollmentChallengeData;
+
+  @override
+  Map<String, dynamic>? get latestChangeAuthTypeChallengeData =>
+      _pushManager.latestChangeAuthTypeChallengeData;
+
+  @override
+  Map<String, dynamic>? get latestTransactionChallengeData =>
+      _pushManager.latestTransactionChallengeData;
 
   @override
   Future<void> syncFcmToken() => _pushManager.syncFcmToken(dioClient);
@@ -298,67 +442,13 @@ class OneAuth implements OneAuthInterface {
       firebaseOptions: firebaseOptions,
     );
 
-    // Listen for incoming Push Challenges and auto-navigate if navigatorKey is set
-    _pushManager.onPushChallengeReceived.listen((data) {
-      _handleAutoNavigationForPushChallenge(data);
+    // Listen strictly for incoming Transaction Verification push challenges to auto-navigate
+    _pushManager.onTransactionChallengeReceived.listen((data) {
+      _transactionVerificationFlow.handleAutoNavigationForChallenge(data, _navigatorKey);
     });
 
     _isInitialized = true;
     debugPrint('OneAuth: SDK Initialization Complete.');
-  }
-
-  void _handleAutoNavigationForPushChallenge(Map<String, dynamic> data) {
-    if (_navigatorKey?.currentState == null) return;
-
-    final txnId = data['txnId'];
-    final txnHash = data['txnHash'];
-    final authType = data['authType'] ?? 'PUSH';
-
-    if (txnId == null || txnHash == null) return;
-
-    debugPrint('OneAuth: Auto-navigating to push challenge verification screen...');
-
-    if (authType == 'PUSH' || authType == 'NUMBER_MATCHING') {
-      _navigatorKey!.currentState!.push(
-        MaterialPageRoute(
-          builder: (_) => OneAuthPushVerificationScreen(
-            txnId: txnId,
-            txnHash: txnHash,
-            authType: authType,
-            numberMatchingCode: data['numberMatchingCode']?.toString() ?? data['number_matching_code']?.toString(),
-            onComplete: (bool success) {
-              _navigatorKey?.currentState?.pop();
-            },
-          ),
-        ),
-      );
-    } else if (authType == 'BIOMETRIC') {
-      _navigatorKey!.currentState!.push(
-        MaterialPageRoute(
-          builder: (_) => OneAuthBiometricVerificationScreen(
-            txnId: txnId,
-            txnHash: txnHash,
-            onComplete: () {
-              _navigatorKey?.currentState?.pop();
-            },
-          ),
-        ),
-      );
-    } else {
-      _navigatorKey!.currentState!.push(
-        MaterialPageRoute(
-          builder: (_) => OneAuthPinVerificationScreen(
-            txnId: txnId,
-            txnHash: txnHash,
-            numberMatchingCode: formatNumberMatchingCode(data['numberMatchingCode'] ?? data['number_matching_code']),
-            pinLength: authType == 'TOTP' ? 6 : 4,
-            onComplete: () {
-              _navigatorKey?.currentState?.pop();
-            },
-          ),
-        ),
-      );
-    }
   }
 
   void _handleSessionExpired() {
@@ -649,7 +739,16 @@ class OneAuth implements OneAuthInterface {
       _sessionToken = null;
       _nonceBase64 = null;
 
-      final data = response.data is Map<String, dynamic> ? response.data : <String, dynamic>{};
+      final data = response.data is Map<String, dynamic>
+          ? response.data as Map<String, dynamic>
+          : (response.data is Map ? Map<String, dynamic>.from(response.data as Map) : <String, dynamic>{});
+
+      if (_isEnrollmentResponseFailure(data)) {
+        final msg = _formatApiErrorMessage(data, 'Enrollment failed.');
+        debugPrint('OneAuth: CSR response indicated failure: $msg');
+        throw OneAuthNetworkException(msg, statusCode: response.statusCode);
+      }
+
       if (effectiveSessionToken.isNotEmpty) {
         data['sessionToken'] ??= effectiveSessionToken;
       }
@@ -657,6 +756,19 @@ class OneAuth implements OneAuthInterface {
 
       final authType = user.preferredAuthenticationType?.toUpperCase();
       if (authType == 'TOTP' || authType == 'PIN' || authType == 'BIOMETRIC') {
+        final rawStatus =
+            (data['status'] ?? (data['data'] is Map ? (data['data'] as Map)['status'] : null))
+                ?.toString()
+                .trim()
+                .toUpperCase();
+        if (rawStatus == 'PENDING' || !_hasCertificateMaterial(data)) {
+          final msg = _formatApiErrorMessage(
+            data,
+            'Enrollment was not completed. Please try again.',
+          );
+          debugPrint('OneAuth: Immediate enrollment ($authType) incomplete: $msg');
+          throw OneAuthNetworkException(msg, statusCode: response.statusCode);
+        }
         await persistEnrollmentResult(data);
         debugPrint('OneAuth: CSR submitted and enrollment persisted for $authType.');
       } else {
@@ -701,7 +813,7 @@ class OneAuth implements OneAuthInterface {
       debugPrint('OneAuth: Saved issued_certificate to secure storage.');
     }
 
-    if (certificateSerial != null) {
+    if (certificateSerial != null && certificateSerial.toString().isNotEmpty) {
       await _secureStorage.write(key: 'certificate_serial', value: certificateSerial.toString());
       debugPrint('OneAuth: Saved certificate_serial to secure storage.');
     }
@@ -789,6 +901,18 @@ class OneAuth implements OneAuthInterface {
   }) async {
     _ensureInitialized();
 
+    final deviceUuid = await _secureStorage.read(key: 'device_uuid');
+    final certificateSerial = await _secureStorage.read(key: 'certificate_serial');
+
+    if (deviceUuid == null ||
+        deviceUuid.isEmpty ||
+        certificateSerial == null ||
+        certificateSerial.isEmpty) {
+      throw OneAuthValidationException(
+        'Device not enrolled. Please complete enrollment first.',
+      );
+    }
+
     // Always ensure security before signing
     await _ensureSecurity();
 
@@ -797,33 +921,6 @@ class OneAuth implements OneAuthInterface {
     // Initial check before starting the signing process
     final initialIntegrity = await getDeviceIntegrity();
     _validateIntegrity(initialIntegrity, 'Transaction signing');
-
-    var deviceUuid = await _secureStorage.read(key: 'device_uuid');
-    var certificateSerial = await _secureStorage.read(key: 'certificate_serial');
-
-    if (deviceUuid == null || certificateSerial == null) {
-      if (_pendingEnrollmentData != null) {
-        await persistEnrollmentResult(_pendingEnrollmentData!);
-        deviceUuid = await _secureStorage.read(key: 'device_uuid');
-        certificateSerial = await _secureStorage.read(key: 'certificate_serial');
-      } else {
-        final pendingJson = await _secureStorage.read(key: 'pending_enrollment_data');
-        if (pendingJson != null && pendingJson.isNotEmpty) {
-          try {
-            final pendingData = jsonDecode(pendingJson) as Map<String, dynamic>;
-            await persistEnrollmentResult(pendingData);
-            deviceUuid = await _secureStorage.read(key: 'device_uuid');
-            certificateSerial = await _secureStorage.read(key: 'certificate_serial');
-          } catch (e) {
-            debugPrint('OneAuth Warning: Failed to recover pending enrollment data: $e');
-          }
-        }
-      }
-    }
-
-    if (deviceUuid == null || certificateSerial == null) {
-      throw OneAuthValidationException('Device not enrolled. Please enroll first.');
-    }
 
     String? signatureBase64;
 
@@ -922,13 +1019,16 @@ class OneAuth implements OneAuthInterface {
       final isDeclined = userResponse == 'false' || userResponse == 'no' || (data != null && data['status'] == 'DECLINED');
       final statusStr = isDeclined ? 'DECLINED' : 'VERIFIED';
 
-      _pushManager.notifyChallengeReceived({
-        ...responseMap,
-        'status': statusStr,
-        'userResponse': userResponse ?? (isDeclined ? 'false' : 'true'),
-        'txnId': txnId,
-        'authType': authType,
-      });
+      _pushManager.notifyChallengeReceived(
+        {
+          ...responseMap,
+          'status': statusStr,
+          'userResponse': userResponse ?? (isDeclined ? 'false' : 'true'),
+          'txnId': txnId,
+          'authType': authType,
+        },
+        flowType: OneAuthPushFlowType.transaction,
+      );
 
       if (data != null && data['status'] == 'DECLINED') {
         final reason = data['reason'] ?? 'Transaction Declined';
@@ -969,7 +1069,7 @@ class OneAuth implements OneAuthInterface {
     }
     final certificateSerial = await _secureStorage.read(key: 'certificate_serial');
 
-    if (certificateSerial == null) {
+    if (certificateSerial == null || certificateSerial.isEmpty) {
       debugPrint('OneAuth: No certificate serial found locally.');
       return {'valid': false, 'reason': 'CERTIFICATE_NOT_FOUND'};
     }
@@ -1076,6 +1176,7 @@ class OneAuth implements OneAuthInterface {
       final response = await dioClient.dio.post(
         '/enrollment/verify',
         data: payload,
+        options: await _getDeviceSignatureOptions(resolvedToken),
       );
 
       debugPrint('OneAuth: /verify response: ${response.data}');
@@ -1097,29 +1198,89 @@ class OneAuth implements OneAuthInterface {
 
       final responseData = response.data is Map<String, dynamic>
           ? response.data as Map<String, dynamic>
-          : <String, dynamic>{};
+          : (response.data is Map ? Map<String, dynamic>.from(response.data as Map) : <String, dynamic>{});
+
+      final isDeclined =
+          userResponse?.toLowerCase() == 'false' || userResponse?.toLowerCase() == 'no';
+
+      // Never persist enrollment data if the user declined
+      if (isDeclined) {
+        _pendingEnrollmentData = null;
+        await _secureStorage.delete(key: 'pending_enrollment_data');
+        _pushManager.notifyChallengeReceived(
+          {
+            ...responseData,
+            'status': 'DECLINED',
+            'userResponse': 'false',
+            'messageId': messageId,
+            'preferredAuthenticationType': authType,
+          },
+          flowType: OneAuthPushFlowType.enrollment,
+        );
+        return responseData;
+      }
+
+      final rawStatus = (responseData['status'] ??
+              (responseData['data'] is Map ? (responseData['data'] as Map)['status'] : null))
+          ?.toString()
+          .trim()
+          .toUpperCase();
 
       final dataToPersist = <String, dynamic>{
         ...pendingData,
         ...responseData,
       };
 
-      await persistEnrollmentResult(dataToPersist);
-      _pendingEnrollmentData = null;
-      await _secureStorage.delete(key: 'pending_enrollment_data');
+      final isExplicitlySuccess = responseData['verified'] == true ||
+          responseData['success'] == true ||
+          responseData['enrolled'] == true ||
+          rawStatus == 'VERIFIED' ||
+          rawStatus == 'ACTIVE' ||
+          rawStatus == 'COMPLETED' ||
+          rawStatus == 'ENROLLED' ||
+          rawStatus == 'SUCCESS' ||
+          rawStatus == 'APPROVED';
 
-      final isDeclined = userResponse == 'false' || userResponse == 'no';
-      final statusStr = isDeclined ? 'DECLINED' : 'VERIFIED';
-      _pushManager.notifyChallengeReceived({
-        ...dataToPersist,
-        'status': statusStr,
-        'userResponse': userResponse ?? (isDeclined ? 'false' : 'true'),
-        'messageId': messageId,
-        'preferredAuthenticationType': authType,
-      });
+      if (_isEnrollmentResponseFailure(responseData) ||
+          rawStatus == 'PENDING' ||
+          (!isExplicitlySuccess && !_hasCertificateMaterial(dataToPersist))) {
+        await clearPendingEnrollment();
+        final errorMsg = _formatApiErrorMessage(
+          responseData,
+          'Enrollment verification did not succeed. Please try again.',
+        );
+        debugPrint('OneAuth: /enrollment/verify did not complete enrollment: $errorMsg');
+        _pushManager.notifyChallengeReceived(
+          {
+            ...responseData,
+            'status': 'FAILED',
+            'message': errorMsg,
+            'messageId': messageId,
+            'preferredAuthenticationType': authType,
+          },
+          flowType: OneAuthPushFlowType.enrollment,
+        );
+        throw OneAuthNetworkException(errorMsg, statusCode: response.statusCode);
+      }
+
+      await persistEnrollmentResult(dataToPersist);
+      await clearPendingEnrollment();
+
+      _pushManager.notifyChallengeReceived(
+        {
+          ...dataToPersist,
+          'status': 'VERIFIED',
+          '__enrollmentVerified': true,
+          'userResponse': userResponse ?? 'true',
+          'messageId': messageId,
+          'preferredAuthenticationType': authType,
+        },
+        flowType: OneAuthPushFlowType.enrollment,
+      );
 
       return dataToPersist;
     } on DioException catch (e) {
+      await clearPendingEnrollment();
       final msg = _extractDioErrorMessage(e, 'Number matching verification failed');
       debugPrint('OneAuth: /verify failed: $msg');
       throw OneAuthNetworkException(
@@ -1138,77 +1299,15 @@ class OneAuth implements OneAuthInterface {
     required String authType,
     String? token,
     Map<String, dynamic>? transactionRequest,
-  }) async {
-    if (transactionRequest != null) {
-      _lastTransactionRequest = transactionRequest;
-    }
-    if (!_isInitialized) {
-      await initialize();
-    }
-    if (!context.mounted) return false;
-    if (token != null && token.isNotEmpty) {
-      setUserToken(token);
-    }
-    final navigator = Navigator.of(context);
-
-    final customerKey = transactionRequest?['customerUniqueKey']?.toString();
-    if (customerKey != null && customerKey.isNotEmpty) {
-      try {
-        final status = await checkEnrollmentStatus(customerKey);
-        if (status['reason'] == 'USER_MISMATCH') {
-          if (context.mounted) {
-            OneAuthSnackBar.show(
-              context,
-              message: 'This device is already bound to a different account.',
-              isError: true,
-            );
-          }
-          return false;
-        }
-      } catch (_) {}
-    }
-
-    if (authType == 'PIN' || authType == 'TOTP') {
-      return navigator.push<bool>(
-        MaterialPageRoute(
-          builder: (_) => OneAuthPinVerificationScreen(
-            txnId: txnId,
-            txnHash: txnHash,
-            pinLength: authType == 'TOTP' ? 6 : 4,
-            transactionRequest: transactionRequest,
-            onComplete: () => navigator.pop(true),
-          ),
-        ),
+  }) =>
+      _transactionVerificationFlow.start(
+        context,
+        txnId: txnId,
+        txnHash: txnHash,
+        authType: authType,
+        token: token,
+        transactionRequest: transactionRequest,
       );
-    } else if (authType == 'NUMBER_MATCHING' || authType == 'PUSH') {
-      await ensureNotificationPermission(context);
-      if (!context.mounted) return false;
-      return navigator.push<bool>(
-        MaterialPageRoute(
-          builder: (_) => OneAuthPushVerificationScreen(
-            txnId: txnId,
-            txnHash: txnHash,
-            authType: authType,
-            transactionRequest: transactionRequest,
-            onComplete: (bool success) => navigator.pop(success),
-          ),
-        ),
-      );
-    } else if (authType == 'BIOMETRIC') {
-      return navigator.push<bool>(
-        MaterialPageRoute(
-          builder: (_) => OneAuthBiometricVerificationScreen(
-            txnId: txnId,
-            txnHash: txnHash,
-            transactionRequest: transactionRequest,
-            onComplete: (bool success) => navigator.pop(success),
-          ),
-        ),
-      );
-    }
-
-    return false;
-  }
 
   @override
   Future<void> startEnrollmentFlow(
@@ -1216,96 +1315,13 @@ class OneAuth implements OneAuthInterface {
     required OneAuthUser user,
     String? token,
     VoidCallback? onSuccess,
-  }) async {
-    if (!_isInitialized) {
-      await initialize();
-    }
-    if (!context.mounted) return;
-    if (token != null && token.isNotEmpty) {
-      setUserToken(token);
-    }
-    final navigator = Navigator.of(context);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.mounted) {
-        ensureNotificationPermission(context);
-      }
-    });
-
-    // Check if device is already enrolled and active
-    bool isAlreadyValid = false;
-    try {
-      final status = await checkEnrollmentStatus(user.id);
-      if (status['valid'] == true) {
-        isAlreadyValid = true;
-      } else if (status['reason'] == 'USER_MISMATCH') {
-        if (context.mounted) {
-          OneAuthSnackBar.show(
-            context,
-            message: 'This device is already bound to a different account.',
-            isError: true,
-          );
-        }
-        return;
-      }
-    } catch (e) {
-      debugPrint('OneAuth: Error checking enrollment status before flow: $e');
-    }
-
-    if (!context.mounted) return;
-
-    if (isAlreadyValid) {
-      await navigator.push(
-        MaterialPageRoute(
-          builder: (_) => OneAuthStatusScreen(
-            user: user,
-            currentStep: 3,
-            onComplete: () {},
-          ),
-        ),
+  }) =>
+      _enrollmentFlow.start(
+        context,
+        user: user,
+        token: token,
+        onSuccess: onSuccess,
       );
-      return;
-    }
-
-    await navigator.push(
-      MaterialPageRoute(
-        builder: (_) => OneAuthSetupScreen(
-          user: user,
-          onConfirm: () {
-            navigator.push(
-              MaterialPageRoute(
-                builder: (_) => OneAuthStatusScreen(
-                  user: user,
-                  currentStep: 1,
-                  onComplete: () {
-                    navigator.pushReplacement(
-                      MaterialPageRoute(
-                        builder: (_) => OneAuthVerificationModelScreen(
-                          user: user,
-                          onContinue: () {
-                            navigator.popUntil((route) => route.isFirst);
-                            if (onSuccess != null) {
-                              onSuccess();
-                            } else if (context.mounted) {
-                              OneAuthSnackBar.show(
-                                context,
-                                message: 'OneAuth Activated Successfully!',
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            );
-          },
-          onCancel: () => navigator.pop(),
-        ),
-      ),
-    );
-  }
 
   String _normalizePath(String path) {
     final baseUrl = dioClient.dio.options.baseUrl;
@@ -1322,12 +1338,16 @@ class OneAuth implements OneAuthInterface {
 
   Future<Options> _getDeviceSignatureOptions([String? sessionToken]) async {
     String signature = '';
-    if (sessionToken != null && sessionToken.isNotEmpty) {
+    final String signTarget = (sessionToken != null && sessionToken.isNotEmpty)
+        ? sessionToken
+        : (_nonceBase64 != null && _nonceBase64!.isNotEmpty ? _nonceBase64! : '');
+
+    if (signTarget.isNotEmpty) {
       try {
-        final result = await _cryptoChannel.invokeMethod<String>('signTransactionHash', sessionToken);
+        final result = await _cryptoChannel.invokeMethod<String>('signTransactionHash', signTarget);
         if (result != null && result.isNotEmpty) {
           signature = result;
-          debugPrint('OneAuth: Signed sessionToken with _cryptoChannel: $signature');
+          debugPrint('OneAuth: Signed signTarget ($signTarget) with _cryptoChannel: $signature');
         }
       } catch (e) {
         debugPrint('OneAuth: Error invoking signTransactionHash on _cryptoChannel: $e');
@@ -1630,81 +1650,13 @@ class OneAuth implements OneAuthInterface {
     required OneAuthUser user,
     String? token,
     VoidCallback? onSuccess,
-  }) async {
-    if (!_isInitialized) {
-      await initialize();
-    }
-    if (!context.mounted) return;
-    if (token != null && token.isNotEmpty) {
-      setUserToken(token);
-    }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.mounted) {
-        ensureNotificationPermission(context);
-      }
-    });
-
-    try {
-      final status = await checkEnrollmentStatus(user.id);
-      if (status['reason'] == 'USER_MISMATCH') {
-        if (context.mounted) {
-          OneAuthSnackBar.show(
-            context,
-            message: 'This device is already bound to a different account.',
-            isError: true,
-          );
-        }
-        return;
-      }
-      if (status['valid'] != true) {
-        if (context.mounted) {
-          OneAuthSnackBar.show(
-            context,
-            message: 'OneAuth is not Active',
-            isError: true,
-          );
-        }
-        return;
-      }
-    } catch (_) {
-      if (context.mounted) {
-        OneAuthSnackBar.show(
-          context,
-          message: 'OneAuth is not Active',
-          isError: true,
-        );
-      }
-      return;
-    }
-
-    if (!context.mounted) return;
-    final navigator = Navigator.of(context);
-
-    await navigator.push(
-      MaterialPageRoute(
-        builder: (_) => OneAuthChangeAuthTypeScreen(
-          user: user,
-          onComplete: ([dynamic msg]) {
-            navigator.popUntil((route) => route.isFirst);
-            Future.microtask(() {
-              final String successMsg = (msg != null && msg.toString().isNotEmpty)
-                  ? msg.toString()
-                  : 'Authentication type updated successfully!';
-              if (onSuccess != null) {
-                onSuccess();
-              } else if (context.mounted) {
-                OneAuthSnackBar.show(
-                  context,
-                  message: successMsg,
-                );
-              }
-            });
-          },
-        ),
-      ),
-    );
-  }
+  }) =>
+      _changeAuthTypeFlow.start(
+        context,
+        user: user,
+        token: token,
+        onSuccess: onSuccess,
+      );
 }
 
 

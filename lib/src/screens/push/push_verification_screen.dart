@@ -34,11 +34,18 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
   late AnimationController _controller;
   late Animation<Offset> _slideAnimation;
   bool _isVerifying = false;
+  bool _hasCompleted = false;
   String? _currentNumberMatchingCode;
   List<String> _numberChoices = [];
   StreamSubscription? _pushSubscription;
 
   void _notifyComplete(bool success) {
+    if (_hasCompleted) return;
+    _hasCompleted = true;
+    _pushSubscription?.cancel();
+    _pushSubscription = null;
+    OneAuth().transactionVerificationFlow.deactivatePushFlow();
+
     try {
       final callback = widget.onComplete;
       if (callback is void Function(bool)) {
@@ -56,6 +63,9 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
   @override
   void initState() {
     super.initState();
+
+    OneAuth().transactionVerificationFlow.activatePushFlow(txnId: widget.txnId);
+
     _controller = AnimationController(
       duration: const Duration(seconds: 3),
       vsync: this,
@@ -74,9 +84,9 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
       if (_currentNumberMatchingCode != null && _currentNumberMatchingCode!.isNotEmpty) {
         _updateNumberChoices(_currentNumberMatchingCode!);
       } else {
-        final latestData = OneAuth().latestPushChallengeData;
+        final latestData = OneAuth().transactionVerificationFlow.latestChallengeData;
         if (latestData != null) {
-          final pushTxnId = latestData['txnId'];
+          final pushTxnId = latestData['txnId'] ?? latestData['txn_id'] ?? latestData['transactionId'];
           if (pushTxnId == widget.txnId || widget.txnId.isEmpty) {
             final pushCode = latestData['numberMatchingCode'] ?? latestData['number_matching_code'];
             if (pushCode != null) {
@@ -92,11 +102,19 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
       debugPrint('OneAuth PushVerification: Error initializing number matching choices: $e');
     }
 
-    // Listen to FCM push challenge stream when incoming notification payload arrives
-    _pushSubscription = OneAuth().onPushChallengeReceived.listen((data) {
-      debugPrint('OneAuth PushVerificationScreen: Received FCM Challenge Data: $data');
+    // Listen strictly to Transaction Verification push challenge stream
+    _pushSubscription = OneAuth().transactionVerificationFlow.onChallengeReceived.listen((data) {
+      debugPrint('OneAuth PushVerificationScreen [Transaction]: Received FCM Challenge Data: $data');
       if (mounted) {
         try {
+          final pushTxnId = (data['txnId'] ?? data['txn_id'] ?? data['transactionId'])?.toString();
+          if (pushTxnId != null &&
+              pushTxnId.isNotEmpty &&
+              widget.txnId.isNotEmpty &&
+              pushTxnId != widget.txnId) {
+            return;
+          }
+
           final status = data['status']?.toString().toUpperCase();
           final userResp = data['userResponse']?.toString().toLowerCase();
           final serverMsg = data['message']?.toString();
@@ -127,7 +145,6 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
             return;
           }
 
-          final pushTxnId = data['txnId'];
           if (pushTxnId == widget.txnId || widget.txnId.isEmpty) {
             final pushCode = data['numberMatchingCode'] ?? data['number_matching_code'];
             final authType = data['authenticationType'] ?? data['authType'];
@@ -168,6 +185,7 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
   @override
   void dispose() {
     _pushSubscription?.cancel();
+    OneAuth().transactionVerificationFlow.deactivatePushFlow();
     _controller.dispose();
     super.dispose();
   }
@@ -215,9 +233,10 @@ class _OneAuthPushVerificationScreenState extends State<OneAuthPushVerificationS
               } else {
                 OneAuthSnackBar.show(
                   context,
-                  message: 'Incorrect number selected. Try again.',
+                  message: 'Incorrect number selected.',
                   isError: true,
                 );
+                _notifyComplete(false);
               }
             },
       child: Container(

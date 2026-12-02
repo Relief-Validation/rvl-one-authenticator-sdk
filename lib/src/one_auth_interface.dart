@@ -15,8 +15,26 @@ abstract class OneAuthInterface {
   /// Optional global NavigatorKey allowing OneAuth to present Push Approval screens automatically.
   GlobalKey<NavigatorState>? get navigatorKey;
 
-  /// Stream of incoming push notification transaction challenge payloads.
+  /// Dedicated orchestrator for the Device Enrollment flow (`startEnrollmentFlow`).
+  OneAuthEnrollmentFlow get enrollmentFlow;
+
+  /// Dedicated orchestrator for the Change Auth Type flow (`startChangeAuthTypeFlow`).
+  OneAuthChangeAuthTypeFlow get changeAuthTypeFlow;
+
+  /// Dedicated orchestrator for the Transaction Verification flow (`verifyTransaction`).
+  OneAuthTransactionVerificationFlow get transactionVerificationFlow;
+
+  /// Unified stream of incoming push notification challenge payloads across all flows.
   Stream<Map<String, dynamic>> get onPushChallengeReceived;
+
+  /// Stream of push challenge payloads routed strictly to Enrollment.
+  Stream<Map<String, dynamic>> get onEnrollmentChallengeReceived;
+
+  /// Stream of push challenge payloads routed strictly to Change Auth Type.
+  Stream<Map<String, dynamic>> get onChangeAuthTypeChallengeReceived;
+
+  /// Stream of push challenge payloads routed strictly to Transaction Verification.
+  Stream<Map<String, dynamic>> get onTransactionChallengeReceived;
 
   /// Requests runtime notification permission for push notifications.
   Future<void> requestNotificationPermission();
@@ -24,14 +42,26 @@ abstract class OneAuthInterface {
   /// Ensures notification permission is granted, showing a settings prompt dialog if revoked or permanently denied.
   Future<bool> ensureNotificationPermission([BuildContext? context]);
 
-  /// Emits a challenge payload to listening UI components.
-  void notifyChallengeReceived(Map<String, dynamic> data);
+  /// Emits a challenge payload to listening UI components, optionally targeting a specific [flowType].
+  void notifyChallengeReceived(
+    Map<String, dynamic> data, {
+    OneAuthPushFlowType? flowType,
+  });
 
   /// Retrieves the stored enrollment nonceBase64 if fetched during enrollment.
   String? get nonceBase64;
 
-  /// Retrieves the most recent push challenge payload received by the SDK.
+  /// Retrieves the most recent push challenge payload received across any flow.
   Map<String, dynamic>? get latestPushChallengeData;
+
+  /// Retrieves the most recent push challenge payload for Enrollment.
+  Map<String, dynamic>? get latestEnrollmentChallengeData;
+
+  /// Retrieves the most recent push challenge payload for Change Auth Type.
+  Map<String, dynamic>? get latestChangeAuthTypeChallengeData;
+
+  /// Retrieves the most recent push challenge payload for Transaction Verification.
+  Map<String, dynamic>? get latestTransactionChallengeData;
 
   /// Syncs the active FCM token with the backend.
   Future<void> syncFcmToken();

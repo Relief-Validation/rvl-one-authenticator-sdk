@@ -10,7 +10,8 @@ import '../../one_auth_impl.dart';
 import '../../models/authentication_type.dart';
 import '../../models/user.dart';
 import '../totp/totp_setup_screen.dart';
-import '../push/push_setup_screen.dart';
+import '../push/push_setup_screen.dart' show PushSetupType;
+import '../push/change_auth_type_push_screen.dart';
 
 class OneAuthChangeAuthTypeScreen extends StatefulWidget {
   final OneAuthUser user;
@@ -197,21 +198,24 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
     setState(() => _isSubmitting = true);
 
     try {
-      // Step 1: Verify current auth type if not already verified
+      // Step 1b (/send_notification for PUSH & NUMBER_MATCHING) + Step 2 (/change_verify)
       if (!_isCurrentVerified) {
-        debugPrint('OneAuth Step 1: Verifying current auth type ($_currentActiveModelCode) via /change_verify...');
+        debugPrint(
+          'OneAuth [ChangeAuthType]: Verifying current auth type ($_currentActiveModelCode) via /change_verify...',
+        );
         final verified = await _verifyCurrentAuthType();
         if (!verified) {
-          debugPrint('OneAuth Step 1 Failed: Verification of current auth type failed.');
-          setState(() => _isSubmitting = false);
+          debugPrint('OneAuth [ChangeAuthType]: Verification of current auth type failed or cancelled.');
           return;
         }
         _isCurrentVerified = true;
-        debugPrint('OneAuth Step 1 Success: Current auth type verified successfully.');
+        debugPrint('OneAuth [ChangeAuthType]: Current auth type verified successfully.');
       }
 
-      // Step 2: Confirm new authentication type
-      debugPrint('OneAuth Step 2: Executing choose_type, send_notification, and change_confirm for $_selectedModelCode...');
+      // Step 4 (/choose_type) + Step 5 (/change_confirm)
+      debugPrint(
+        'OneAuth [ChangeAuthType]: Executing /choose_type and /change_confirm for $_selectedModelCode...',
+      );
       await _confirmNewAuthType();
     } catch (e) {
       debugPrint('OneAuth Error in change flow: $e');
@@ -230,7 +234,26 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
     }
   }
 
-  /// Verification of Current Authentication Type
+  bool _isVerifyResponseSuccessful(Map<String, dynamic> res) {
+    if (res['verified'] == false) return false;
+    final status = res['status']?.toString().toUpperCase();
+    if (status == 'FAILED' ||
+        status == 'DECLINED' ||
+        status == 'DENIED' ||
+        status == 'REJECTED') {
+      return false;
+    }
+    if (res['verified'] == true ||
+        status == 'VERIFIED' ||
+        status == 'SUCCESS' ||
+        status == 'APPROVED') {
+      return true;
+    }
+    return res['sessionToken'] != null && res['sessionToken'].toString().isNotEmpty;
+  }
+
+  /// Step 1b (/send_notification for PUSH & NUMBER_MATCHING) & Step 2 (/change_verify):
+  /// Verifies the user's current active authentication type before choosing a new one.
   Future<bool> _verifyCurrentAuthType() async {
     final currentType = (_currentActiveModelCode ?? 'PIN').toUpperCase();
 
@@ -246,29 +269,53 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
         customerUniqueKey: widget.user.id,
         pinCode: pin,
       );
-
-      if (res['sessionToken'] != null) {
-        _sessionToken = res['sessionToken'];
+      if (res['sessionToken'] != null && res['sessionToken'] is String) {
+        _sessionToken = res['sessionToken'] as String;
       }
-      return res['verified'] == true || res['status'] == 'VERIFIED';
+      final verified = _isVerifyResponseSuccessful(res);
+      if (!verified && mounted) {
+        OneAuthSnackBar.show(
+          context,
+          message: res['message']?.toString() ?? 'Current PIN verification failed.',
+          isError: true,
+        );
+      }
+      return verified;
     } else if (currentType == 'BIOMETRIC') {
       final authenticated = await _localAuth.authenticate(
         localizedReason: 'Please authenticate to verify your current biometric credentials',
         options: const AuthenticationOptions(stickyAuth: true, biometricOnly: true),
       );
-      if (!authenticated) return false;
+      if (!authenticated) {
+        if (mounted) {
+          OneAuthSnackBar.show(
+            context,
+            message: 'Biometric verification cancelled.',
+            isError: true,
+          );
+        }
+        return false;
+      }
 
       final res = await OneAuth().verifyAuthTypeChange(
         sessionToken: _sessionToken ?? '',
         customerUniqueKey: widget.user.id,
         userResponse: 'true',
       );
-
-      if (res['sessionToken'] != null) {
-        _sessionToken = res['sessionToken'];
+      if (res['sessionToken'] != null && res['sessionToken'] is String) {
+        _sessionToken = res['sessionToken'] as String;
       }
-      return res['verified'] == true || res['status'] == 'VERIFIED';
+      final verified = _isVerifyResponseSuccessful(res);
+      if (!verified && mounted) {
+        OneAuthSnackBar.show(
+          context,
+          message: res['message']?.toString() ?? 'Biometric verification failed.',
+          isError: true,
+        );
+      }
+      return verified;
     } else if (currentType == 'TOTP') {
+      if (!mounted) return false;
       final String? totp = await Navigator.push<String>(
         context,
         MaterialPageRoute(
@@ -279,7 +326,9 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
             title: 'Verify Authenticator Code',
             subtitle: 'Enter the 6-digit TOTP code from your authenticator app to authorize this change.',
             onCompleteCode: (code) {
-              Navigator.pop(context, code);
+              if (Navigator.canPop(context)) {
+                Navigator.pop(context, code);
+              }
             },
           ),
         ),
@@ -291,73 +340,239 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
         customerUniqueKey: widget.user.id,
         totpCode: totp,
       );
-
-      if (res['sessionToken'] != null) {
-        _sessionToken = res['sessionToken'];
+      if (res['sessionToken'] != null && res['sessionToken'] is String) {
+        _sessionToken = res['sessionToken'] as String;
       }
-      return res['verified'] == true || res['status'] == 'VERIFIED';
-    } else if (currentType.contains('PUSH') || currentType.contains('NUMBER') || currentType.contains('MATCH')) {
+      final verified = _isVerifyResponseSuccessful(res);
+      if (!verified && mounted) {
+        OneAuthSnackBar.show(
+          context,
+          message: res['message']?.toString() ?? 'TOTP verification failed.',
+          isError: true,
+        );
+      }
+      return verified;
+    } else if (currentType.contains('PUSH') ||
+        currentType.contains('NUMBER') ||
+        currentType.contains('MATCH')) {
+      String? initialNumberMatchingCode;
+
+      // Activate Change Auth Type push flow BEFORE calling /send_notification so incoming
+      // push challenges route strictly to this flow.
+      OneAuth().changeAuthTypeFlow.clearLatestChallengeData();
+      OneAuth().changeAuthTypeFlow.activatePushFlow(
+        sessionToken: _sessionToken,
+        customerUniqueKey: widget.user.id,
+        preferredAuthenticationType: _currentActiveModelCode ?? currentType,
+      );
+
       try {
+        debugPrint(
+          'OneAuth [ChangeAuthType]: Calling /send_notification for current auth type ($currentType)...',
+        );
         final notifRes = await OneAuth().sendAuthTypeNotification(
           sessionToken: _sessionToken ?? '',
           customerUniqueKey: widget.user.id,
         );
-        if (notifRes['sessionToken'] != null) {
-          _sessionToken = notifRes['sessionToken'];
+        if (notifRes['sessionToken'] != null && notifRes['sessionToken'] is String) {
+          _sessionToken = notifRes['sessionToken'] as String;
         }
-      } catch (e) {
-        debugPrint('OneAuth: send_notification note: $e');
-      }
+        final rawCode = notifRes['numberMatchingCode'] ??
+            notifRes['number_matching_code'] ??
+            notifRes['data']?['numberMatchingCode'];
+        if (rawCode != null && rawCode.toString().isNotEmpty) {
+          initialNumberMatchingCode = rawCode.toString();
+        }
+        OneAuth().changeAuthTypeFlow.activatePushFlow(
+          sessionToken: _sessionToken,
+          customerUniqueKey: widget.user.id,
+          preferredAuthenticationType: _currentActiveModelCode ?? currentType,
+        );
 
-      if (!mounted) return false;
+        if (!mounted) return false;
 
-      final isMatching = currentType.contains('NUMBER') || currentType.contains('MATCH');
-      final String? response = await Navigator.push<String>(
-        context,
-        MaterialPageRoute(
-          builder: (context) => OneAuthPushSetupScreen(
-            user: widget.user,
-            sessionToken: _sessionToken,
-            type: isMatching ? PushSetupType.matching : PushSetupType.approval,
-            onComplete: (res) {
-              Navigator.pop(context, res?.toString());
-            },
+        final isMatching =
+            currentType.contains('NUMBER') || currentType.contains('MATCH');
+        final dynamic response = await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => OneAuthChangeAuthTypePushScreen(
+              user: widget.user,
+              sessionToken: _sessionToken,
+              preferredAuthenticationType: _currentActiveModelCode ?? currentType,
+              type: isMatching ? PushSetupType.matching : PushSetupType.approval,
+              initialNumberMatchingCode: initialNumberMatchingCode,
+              isVerification: true,
+              onComplete: (res) {
+                if (Navigator.canPop(context)) {
+                  Navigator.pop(context, res);
+                }
+              },
+            ),
           ),
-        ),
-      );
+        );
 
-      if (response == null || response.isEmpty) return false;
+        if (response == null || response == false || response == 'false') {
+          return false;
+        }
 
-      final res = await OneAuth().verifyAuthTypeChange(
-        sessionToken: _sessionToken ?? '',
-        customerUniqueKey: widget.user.id,
-        userResponse: response,
-      );
-
-      if (res['sessionToken'] != null) {
-        _sessionToken = res['sessionToken'];
+        final res = await OneAuth().verifyAuthTypeChange(
+          sessionToken: _sessionToken ?? '',
+          customerUniqueKey: widget.user.id,
+          userResponse: response.toString(),
+        );
+        if (res['sessionToken'] != null && res['sessionToken'] is String) {
+          _sessionToken = res['sessionToken'] as String;
+        }
+        final verified = _isVerifyResponseSuccessful(res);
+        if (!verified && mounted) {
+          OneAuthSnackBar.show(
+            context,
+            message: res['message']?.toString() ?? 'Push verification failed.',
+            isError: true,
+          );
+        }
+        return verified;
+      } finally {
+        OneAuth().changeAuthTypeFlow.deactivatePushFlow();
       }
-      return res['verified'] == true || res['status'] == 'VERIFIED';
     } else {
       final res = await OneAuth().verifyAuthTypeChange(
         sessionToken: _sessionToken ?? '',
         customerUniqueKey: widget.user.id,
       );
-      if (res['sessionToken'] != null) {
-        _sessionToken = res['sessionToken'];
+      if (res['sessionToken'] != null && res['sessionToken'] is String) {
+        _sessionToken = res['sessionToken'] as String;
       }
-      return true;
+      return _isVerifyResponseSuccessful(res);
     }
   }
 
+  /// PIN Verification Modal Bottom Sheet Prompt (for verifying current PIN in Step 2)
+  Future<String?> _promptPinModal({
+    required String title,
+    required String subtitle,
+  }) {
+    final controllers = List.generate(4, (_) => TextEditingController());
+    final focusNodes = List.generate(4, (_) => FocusNode());
+
+    return showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: OneAuthTheme.getBackgroundColor(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        String? errorMessage;
+
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            void handleSubmit() {
+              final pin = controllers.map((c) => c.text).join();
+              if (pin.length < 4) {
+                setModalState(() {
+                  errorMessage = 'Please enter your 4-digit current PIN.';
+                });
+                return;
+              }
+              Navigator.pop(ctx, pin);
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 24,
+                right: 24,
+                top: 24,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[400],
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(title, style: OneAuthTheme.headingStyle(ctx)),
+                  const SizedBox(height: 8),
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: OneAuthTheme.subHeadingStyle(ctx),
+                  ),
+                  const SizedBox(height: 28),
+                  OneAuthPinInput(
+                    length: 4,
+                    controllers: controllers,
+                    focusNodes: focusNodes,
+                    onChanged: (_) {
+                      if (errorMessage != null) {
+                        setModalState(() => errorMessage = null);
+                      }
+                    },
+                    onFieldSubmitted: (_, index) {
+                      if (index == 3) {
+                        handleSubmit();
+                      }
+                    },
+                  ),
+                  if (errorMessage != null) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      errorMessage!,
+                      style: const TextStyle(
+                        color: Colors.red,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                  const SizedBox(height: 32),
+                  OneAuthPrimaryButton(
+                    label: 'Confirm',
+                    onPressed: handleSubmit,
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+
+
   /// Confirmation of New Authentication Type
   Future<void> _confirmNewAuthType() async {
+    final targetType = _selectedModelCode!.toUpperCase();
+    final isPushFlow = targetType.contains('PUSH') ||
+        targetType.contains('NUMBER') ||
+        targetType.contains('MATCH');
+
     try {
-      final targetType = _selectedModelCode!.toUpperCase();
       String? pinCode;
       String? totpCode;
       String? userResponse;
       String? serverTotpSecret;
+      String? initialNumberMatchingCode;
+
+      // Mark Change Auth Type push flow active BEFORE calling /choose_type so any
+      // FCM push triggered immediately by the server routes strictly to this flow.
+      if (isPushFlow) {
+        OneAuth().changeAuthTypeFlow.clearLatestChallengeData();
+        OneAuth().changeAuthTypeFlow.activatePushFlow(
+          sessionToken: _sessionToken,
+          customerUniqueKey: widget.user.id,
+          preferredAuthenticationType: _selectedModelCode,
+        );
+      }
 
       // Step 1: Call choose_type API for the selected new authentication type
       try {
@@ -370,7 +585,22 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
         if (chooseRes['sessionToken'] != null && chooseRes['sessionToken'] is String) {
           _sessionToken = chooseRes['sessionToken'] as String;
         }
-        serverTotpSecret = chooseRes['totpSecret'] ?? chooseRes['totp_secret'] ?? chooseRes['data']?['totpSecret'];
+        serverTotpSecret = chooseRes['totpSecret'] ??
+            chooseRes['totp_secret'] ??
+            chooseRes['data']?['totpSecret'];
+        final rawCode = chooseRes['numberMatchingCode'] ??
+            chooseRes['number_matching_code'] ??
+            chooseRes['data']?['numberMatchingCode'];
+        if (rawCode != null && rawCode.toString().isNotEmpty) {
+          initialNumberMatchingCode = rawCode.toString();
+        }
+        if (isPushFlow) {
+          OneAuth().changeAuthTypeFlow.activatePushFlow(
+            sessionToken: _sessionToken,
+            customerUniqueKey: widget.user.id,
+            preferredAuthenticationType: _selectedModelCode,
+          );
+        }
       } catch (e) {
         debugPrint('OneAuth: choose_type note: $e');
       }
@@ -420,17 +650,19 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
           return;
         }
         userResponse = 'true';
-      } else if (targetType.contains('PUSH') || targetType.contains('NUMBER') || targetType.contains('MATCH')) {
+      } else if (isPushFlow) {
         if (!mounted) return;
 
         final isMatching = targetType.contains('NUMBER') || targetType.contains('MATCH');
         final dynamic response = await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => OneAuthPushSetupScreen(
+            builder: (context) => OneAuthChangeAuthTypePushScreen(
               user: widget.user,
               sessionToken: _sessionToken,
+              preferredAuthenticationType: _selectedModelCode!,
               type: isMatching ? PushSetupType.matching : PushSetupType.approval,
+              initialNumberMatchingCode: initialNumberMatchingCode,
               onComplete: (res) {
                 if (Navigator.canPop(context)) {
                   Navigator.pop(context, res);
@@ -444,7 +676,7 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
         userResponse = response.toString();
       }
 
-      // Step 4: Call change_confirm API
+      // Step 3: Call change_confirm API
       debugPrint('OneAuth Step 2d: Calling /change_confirm for $targetType...');
 
       final res = await OneAuth().confirmAuthTypeChange(
@@ -468,78 +700,14 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
         final errorMsg = e is OneAuthException ? e.message : 'Failed to confirm authentication type: $e';
         OneAuthSnackBar.show(context, message: errorMsg, isError: true);
       }
+    } finally {
+      if (isPushFlow) {
+        OneAuth().changeAuthTypeFlow.deactivatePushFlow();
+      }
     }
   }
 
-  /// PIN Modal Bottom Sheet Prompt
-  Future<String?> _promptPinModal({required String title, required String subtitle}) {
-    final controllers = List.generate(4, (_) => TextEditingController());
-    final focusNodes = List.generate(4, (_) => FocusNode());
-    String currentPin = '';
 
-    return showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: OneAuthTheme.getBackgroundColor(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.only(
-            left: 24,
-            right: 24,
-            top: 24,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey[400],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(title, style: OneAuthTheme.headingStyle(ctx)),
-              const SizedBox(height: 8),
-              Text(
-                subtitle,
-                textAlign: TextAlign.center,
-                style: OneAuthTheme.subHeadingStyle(ctx),
-              ),
-              const SizedBox(height: 28),
-              OneAuthPinInput(
-                length: 4,
-                controllers: controllers,
-                focusNodes: focusNodes,
-                onChanged: (val) => currentPin = val,
-                onFieldSubmitted: (val, _) {
-                  if (val.length == 4) {
-                    Navigator.pop(ctx, val);
-                  }
-                },
-              ),
-              const SizedBox(height: 32),
-              OneAuthPrimaryButton(
-                label: 'Confirm',
-                onPressed: () {
-                  if (currentPin.length == 4) {
-                    Navigator.pop(ctx, currentPin);
-                  } else {
-                    OneAuthSnackBar.show(ctx, message: 'Please enter a valid 4-digit PIN', isError: true);
-                  }
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
 
   /// PIN Setup Bottom Sheet Prompt (with Pin and Confirm Pin fields)
   Future<String?> _promptPinSetupModal({required String title, required String subtitle}) {

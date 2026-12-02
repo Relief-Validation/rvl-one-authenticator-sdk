@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
+import '../../widgets/snack_bar.dart';
 import '../../one_auth_impl.dart';
 import '../../models/authentication_type.dart';
 import '../../models/user.dart';
@@ -106,7 +107,8 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
               onPressed: _isLoading || _selectedModelCode == null
                   ? null
                   : () {
-                      if (_selectedModelCode == 'PIN') {
+                      final selectedCode = _selectedModelCode!.toUpperCase();
+                      if (selectedCode == 'PIN') {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -116,7 +118,7 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                             ),
                           ),
                         );
-                      } else if (_selectedModelCode == 'BIOMETRIC') {
+                      } else if (selectedCode == 'BIOMETRIC') {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -126,7 +128,7 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                             ),
                           ),
                         );
-                      } else if (_selectedModelCode == 'TOTP') {
+                      } else if (selectedCode == 'TOTP') {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -137,7 +139,7 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                             ),
                           ),
                         );
-                      } else if (_selectedModelCode == 'PUSH') {
+                      } else if (selectedCode == 'PUSH' || selectedCode == 'PUSH_NOTIFICATION') {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -155,7 +157,7 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                             ),
                           ),
                         );
-                      } else if (_selectedModelCode == 'NUMBER_MATCHING') {
+                      } else if (selectedCode == 'NUMBER_MATCHING') {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -174,7 +176,11 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                           ),
                         );
                       } else {
-                        widget.onContinue();
+                        OneAuthSnackBar.show(
+                          context,
+                          message: 'Unsupported authentication method: $_selectedModelCode',
+                          isError: true,
+                        );
                       }
                     },
             ),

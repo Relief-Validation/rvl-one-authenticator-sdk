@@ -9,6 +9,7 @@ export 'pin/pin_setup_screen.dart';
 export 'pin/pin_setup_view_model.dart';
 export 'pin/pin_verification_screen.dart';
 export 'pin/pin_verification_view_model.dart';
+export 'push/change_auth_type_push_screen.dart';
 export 'push/push_setup_screen.dart';
 export 'push/push_verification_screen.dart';
 export 'totp/totp_setup_screen.dart';

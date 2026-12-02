@@ -35,30 +35,36 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
   bool _isSubmitting = false;
   bool _isVerifying = false;
   bool _hasCompleted = false;
+  bool _enrollmentVerified = false;
   String? _messageId;
+  String? _currentNumberMatchingCode;
   List<String> _numberChoices = ['108', '042', '085'];
   StreamSubscription? _pushSubscription;
 
   void _notifyComplete(dynamic result) {
     if (_hasCompleted) return;
     _hasCompleted = true;
+    _enrollmentVerified = result == true;
     _pushSubscription?.cancel();
     _pushSubscription = null;
+    OneAuth().enrollmentFlow.deactivatePushFlow();
+    if (!_enrollmentVerified) {
+      unawaited(OneAuth().clearPendingEnrollment());
+    }
 
     final callback = widget.onComplete;
-    if (callback != null) {
+    try {
+      Function.apply(callback, [result]);
+    } catch (_) {
       try {
-        Function.apply(callback, [result]);
-      } catch (_) {
-        try {
-          Function.apply(callback, []);
-        } catch (_) {}
-      }
+        Function.apply(callback, []);
+      } catch (_) {}
     }
   }
 
   void _updateNumberChoices(dynamic pushCode) {
     final codeStr = formatNumberMatchingCode(pushCode) ?? '108';
+    _currentNumberMatchingCode = codeStr;
     final codeInt = int.tryParse(codeStr) ?? 108;
     final targetLen = codeStr.isNotEmpty ? codeStr.length : 3;
     final choice2 = ((codeInt + 17) % 150 + 10).toString().padLeft(targetLen, '0');
@@ -69,6 +75,16 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
   @override
   void initState() {
     super.initState();
+
+    // Activate Enrollment push flow before submitting CSR so incoming pushes route strictly here
+    final newAuthType = widget.type == PushSetupType.matching ? 'NUMBER_MATCHING' : 'PUSH';
+    OneAuth().enrollmentFlow.clearLatestChallengeData();
+    OneAuth().enrollmentFlow.activatePushFlow(
+      sessionToken: widget.sessionToken,
+      customerUniqueKey: widget.user.id,
+      preferredAuthenticationType: newAuthType,
+    );
+
     _controller = AnimationController(
       duration: const Duration(seconds: 3),
       vsync: this,
@@ -82,8 +98,8 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
       curve: Curves.elasticOut,
     ));
 
-    // Check if a push challenge payload was already received before screen mounted
-    final latestData = OneAuth().latestPushChallengeData;
+    // Check if an Enrollment push challenge payload was already received before screen mounted
+    final latestData = OneAuth().enrollmentFlow.latestChallengeData;
     if (latestData != null) {
       _messageId = latestData['messageId'] ?? latestData['message_id'] ?? latestData['customerUniqueKey'];
       final pushCode = latestData['numberMatchingCode'] ?? latestData['number_matching_code'];
@@ -92,9 +108,9 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
       }
     }
 
-    // Listen for incoming FCM push challenge details
-    _pushSubscription = OneAuth().onPushChallengeReceived.listen((data) {
-      debugPrint('OneAuth PushSetupScreen: Received Push Data: $data');
+    // Listen strictly to Enrollment push challenge events
+    _pushSubscription = OneAuth().enrollmentFlow.onChallengeReceived.listen((data) {
+      debugPrint('OneAuth PushSetupScreen [Enrollment]: Received Push Data: $data');
       if (mounted) {
         final status = data['status']?.toString().toUpperCase();
         final userResp = data['userResponse']?.toString().toLowerCase();
@@ -116,12 +132,13 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
           return;
         }
 
-        final isApproved = (status == 'VERIFIED' || status == 'SUCCESS' || status == 'APPROVED') &&
+        // Only treat enrollment as complete when verified by /enrollment/verify
+        final isVerified = data['__enrollmentVerified'] == true &&
+            (status == 'VERIFIED' || status == 'SUCCESS' || status == 'APPROVED') &&
             userResp != 'false' &&
             userResp != 'no';
 
-        if (isApproved) {
-          OneAuthSnackBar.show(context, message: 'Push request approved successfully!');
+        if (isVerified) {
           _notifyComplete(true);
           return;
         }
@@ -147,6 +164,10 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
   @override
   void dispose() {
     _pushSubscription?.cancel();
+    OneAuth().enrollmentFlow.deactivatePushFlow();
+    if (!_enrollmentVerified) {
+      unawaited(OneAuth().clearPendingEnrollment());
+    }
     _controller.dispose();
     super.dispose();
   }
@@ -174,6 +195,7 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
           message: errorMsg,
           isError: true,
         );
+        _notifyComplete(false);
       }
     } finally {
       if (mounted) {
@@ -184,6 +206,20 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
 
   Future<void> _handleUserInteraction(dynamic choice) async {
     if (_isVerifying) return;
+
+    if (widget.type == PushSetupType.matching &&
+        _currentNumberMatchingCode != null &&
+        _currentNumberMatchingCode!.isNotEmpty &&
+        choice.toString() != _currentNumberMatchingCode) {
+      OneAuthSnackBar.show(
+        context,
+        message: 'Incorrect number selected.',
+        isError: true,
+      );
+      _notifyComplete(false);
+      return;
+    }
+
     setState(() => _isVerifying = true);
 
     try {
@@ -196,7 +232,6 @@ class _OneAuthPushSetupScreenState extends State<OneAuthPushSetupScreen> with Si
         sessionToken: widget.sessionToken,
       );
       if (mounted) {
-        OneAuthSnackBar.show(context, message: 'Push request approved successfully!');
         _notifyComplete(true);
       }
     } catch (e) {
