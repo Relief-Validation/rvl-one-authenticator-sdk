@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
+import '../../core/exceptions.dart';
 import '../../core/theme.dart';
+import '../../core/utils.dart';
 import '../../widgets/app_bar.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/snack_bar.dart';
@@ -32,19 +34,20 @@ class _OneAuthBiometricVerificationScreenState
   final LocalAuthentication auth = LocalAuthentication();
   bool _isVerifying = false;
   bool _isAuthenticated = false;
+  bool _hasCompleted = false;
   IconData _biometricIcon = Icons.fingerprint;
   String _biometricTypeLabel = 'fingerprint or face';
-  StreamSubscription? _pushSubscription;
+  StreamSubscription<Map<String, dynamic>>? _pushSubscription;
 
   String get _effectiveTxnId {
     if (widget.txnId.isNotEmpty) return widget.txnId;
-    final latestData = OneAuth().latestPushChallengeData;
+    final latestData = OneAuth().transactionVerificationFlow.latestChallengeData;
     return latestData?['txnId']?.toString() ?? '';
   }
 
   String get _effectiveTxnHash {
     if (widget.txnHash.isNotEmpty) return widget.txnHash;
-    final latestData = OneAuth().latestPushChallengeData;
+    final latestData = OneAuth().transactionVerificationFlow.latestChallengeData;
     return latestData?['txnHash']?.toString() ?? '';
   }
 
@@ -52,17 +55,24 @@ class _OneAuthBiometricVerificationScreenState
   void initState() {
     super.initState();
 
-    // Listen to push challenge stream for verification status updates
-    _pushSubscription = OneAuth().onPushChallengeReceived.listen((data) {
-      if (mounted) {
-        final status = data['status']?.toString().toUpperCase();
-        if (status == 'VERIFIED' || status == 'SUCCESS' || status == 'APPROVED') {
-          OneAuthSnackBar.show(context, message: 'Biometric Verification Approved!');
-          _notifyComplete(true);
-        } else if (status == 'DECLINED' || status == 'DENIED' || status == 'REJECTED' || status == 'FAILED') {
-          OneAuthSnackBar.show(context, message: 'Biometric Verification Denied.', isError: true);
-          _notifyComplete(false);
-        }
+    // Listen strictly to Transaction Verification push stream for status updates
+    _pushSubscription =
+        OneAuth().transactionVerificationFlow.onChallengeReceived.listen((data) {
+      if (!mounted) return;
+      final pushTxnId = (data['txnId'] ?? data['txn_id'] ?? data['transactionId'])?.toString();
+      if (pushTxnId != null &&
+          pushTxnId.isNotEmpty &&
+          widget.txnId.isNotEmpty &&
+          pushTxnId != widget.txnId) {
+        return;
+      }
+
+      if (isPushPayloadApproved(data)) {
+        OneAuthSnackBar.show(context, message: 'Biometric Verification Approved!');
+        _notifyComplete(true);
+      } else if (isPushPayloadDenied(data)) {
+        OneAuthSnackBar.show(context, message: 'Biometric Verification Denied.', isError: true);
+        _notifyComplete(false);
       }
     });
 
@@ -87,6 +97,11 @@ class _OneAuthBiometricVerificationScreenState
   }
 
   void _notifyComplete(bool success) {
+    if (_hasCompleted) return;
+    _hasCompleted = true;
+    _pushSubscription?.cancel();
+    _pushSubscription = null;
+
     try {
       final callback = widget.onComplete;
       if (callback is void Function(bool)) {
@@ -202,9 +217,12 @@ class _OneAuthBiometricVerificationScreenState
     } catch (e) {
       debugPrint('Error during biometric verification: $e');
       if (mounted) {
+        final errorMsg = e is OneAuthException
+            ? e.message
+            : 'Biometric authentication failed: $e';
         OneAuthSnackBar.show(
           context,
-          message: 'Biometric authentication failed: $e',
+          message: errorMsg,
           isError: true,
         );
       }

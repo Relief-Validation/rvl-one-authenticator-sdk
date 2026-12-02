@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../../one_auth.dart';
-import '../../core/exceptions.dart';
 
 class OneAuthStatusViewModel extends ChangeNotifier {
   final OneAuthUser user;

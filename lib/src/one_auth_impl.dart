@@ -1,29 +1,32 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:package_info_plus/package_info_plus.dart' as pkg;
+import 'dart:io';
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
-import 'dart:io';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'one_auth_interface.dart';
-import 'models/user.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:freerasp/freerasp.dart';
+import 'package:package_info_plus/package_info_plus.dart' as pkg;
+import 'package:permission_handler/permission_handler.dart';
+
 import 'api/dio_client.dart';
+import 'core/csr_manager.dart';
 import 'core/env.dart';
 import 'core/exceptions.dart';
-import 'core/csr_manager.dart';
 import 'core/push_flow_type.dart';
 import 'core/push_manager.dart';
 import 'core/secure_id_manager.dart';
 import 'core/security_service.dart';
 import 'core/transaction_hash_service.dart';
+import 'core/utils.dart';
 import 'flows/flows.dart';
-import 'package:freerasp/freerasp.dart';
+import 'models/user.dart';
+import 'one_auth_interface.dart';
 
 class OneAuth implements OneAuthInterface {
   static final OneAuth _instance = OneAuth._internal();
@@ -38,7 +41,6 @@ class OneAuth implements OneAuthInterface {
   late final OneAuthCsrManager _csrManager = OneAuthCsrManager(secureStorage: _secureStorage);
   String? _clientSecret;
   String? _baseUrl;
-  // String? _bankId;
   String? _clientToken;
   String? _userToken;
   String? _sessionToken;
@@ -1576,73 +1578,8 @@ class OneAuth implements OneAuthInterface {
     return fallback;
   }
 
-  String _formatApiErrorMessage(dynamic data, [String? fallback]) {
-    Map<String, dynamic>? dataMap;
-
-    if (data is Map<String, dynamic>) {
-      dataMap = data;
-    } else if (data is Map) {
-      dataMap = Map<String, dynamic>.from(data);
-    } else if (data is String && data.trim().isNotEmpty) {
-      try {
-        final parsed = jsonDecode(data);
-        if (parsed is Map) {
-          dataMap = Map<String, dynamic>.from(parsed);
-        }
-      } catch (_) {}
-    }
-
-    if (dataMap != null) {
-      String? mainMsg = dataMap['message']?.toString() ??
-          dataMap['error']?.toString() ??
-          dataMap['reason']?.toString() ??
-          dataMap['detail']?.toString();
-
-      String? detailsMsg;
-      final detailsRaw = dataMap['details'];
-
-      if (detailsRaw != null) {
-        if (detailsRaw is Map) {
-          detailsMsg = detailsRaw['message']?.toString() ??
-              detailsRaw['error']?.toString() ??
-              detailsRaw['reason']?.toString() ??
-              detailsRaw['detail']?.toString();
-        } else if (detailsRaw is String && detailsRaw.trim().isNotEmpty) {
-          try {
-            final parsedDetails = jsonDecode(detailsRaw);
-            if (parsedDetails is Map) {
-              detailsMsg = parsedDetails['message']?.toString() ??
-                  parsedDetails['error']?.toString() ??
-                  parsedDetails['reason']?.toString() ??
-                  parsedDetails['detail']?.toString();
-            } else {
-              detailsMsg = detailsRaw;
-            }
-          } catch (_) {
-            detailsMsg = detailsRaw;
-          }
-        }
-      }
-
-      if (mainMsg != null && mainMsg.trim().isNotEmpty) {
-        final cleanMain = mainMsg.trim();
-        if (detailsMsg != null && detailsMsg.trim().isNotEmpty) {
-          final cleanDetails = detailsMsg.trim();
-          if (cleanDetails != cleanMain && !cleanMain.contains(cleanDetails)) {
-            final separator = cleanMain.endsWith('.') || cleanMain.endsWith('!') || cleanMain.endsWith('?')
-                ? ' '
-                : ': ';
-            return '$cleanMain$separator$cleanDetails';
-          }
-        }
-        return cleanMain;
-      } else if (detailsMsg != null && detailsMsg.trim().isNotEmpty) {
-        return detailsMsg.trim();
-      }
-    }
-
-    return fallback ?? 'An unexpected network error occurred.';
-  }
+  String _formatApiErrorMessage(dynamic data, [String? fallback]) =>
+      formatApiErrorMessage(data, fallback);
 
   @override
   Future<void> startChangeAuthTypeFlow(

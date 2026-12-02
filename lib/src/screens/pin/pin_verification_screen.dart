@@ -54,8 +54,8 @@ class _OneAuthPinVerificationScreenState extends State<OneAuthPinVerificationScr
     _pinControllers = List.generate(widget.pinLength, (_) => TextEditingController());
     _pinFocusNodes = List.generate(widget.pinLength, (_) => FocusNode());
 
-    // Check if push challenge data exists or arrives via FCM
-    final latestData = OneAuth().latestPushChallengeData;
+    // Check if transaction push challenge data exists or arrives via FCM
+    final latestData = OneAuth().transactionVerificationFlow.latestChallengeData;
     if (latestData != null) {
       final pushTxnId = latestData['txnId'];
       if (pushTxnId == widget.txnId || widget.txnId.isEmpty) {
@@ -66,7 +66,8 @@ class _OneAuthPinVerificationScreenState extends State<OneAuthPinVerificationScr
       }
     }
 
-    _pushSubscription = OneAuth().onPushChallengeReceived.listen((data) {
+    _pushSubscription =
+        OneAuth().transactionVerificationFlow.onChallengeReceived.listen((data) {
       if (mounted) {
         final pushTxnId = data['txnId'];
         if (pushTxnId == widget.txnId || widget.txnId.isEmpty) {
