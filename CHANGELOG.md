@@ -1,3 +1,9 @@
+## 0.14.1
+
+* Derived TOTP secret from enrollment nonce, exposed `sessionToken`, and added enrollment nonce fallback fetch with retry button in TOTP setup.
+* Validated number matching and failure responses in Change Auth Type flow with unit tests.
+* Updated `README.md` with Number Matching, custom environment alignment, CBS API examples, and version reference `v0.14.1`.
+
 ## 0.14.0
 
 * Migrated `android/build.gradle` to AGP 9 / Built-in Kotlin (removed `apply plugin: 'kotlin-android'`, migrated `kotlinOptions` to `compilerOptions`, updated `compileSdk` to `36` and `minSdk` to `23`).
