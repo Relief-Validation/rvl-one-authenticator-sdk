@@ -48,6 +48,9 @@ abstract class OneAuthInterface {
     OneAuthPushFlowType? flowType,
   });
 
+  /// Retrieves the stored enrollment sessionToken if fetched during enrollment.
+  String? get sessionToken;
+
   /// Retrieves the stored enrollment nonceBase64 if fetched during enrollment.
   String? get nonceBase64;
 

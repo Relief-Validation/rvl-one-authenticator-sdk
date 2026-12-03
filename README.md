@@ -237,7 +237,7 @@ curl --location --globoff '{{baseUrl}}/api/v1/auth/client/token' \
 }'
 ```
 
-In the sample app this call is wrapped in a small service so it can be reused by every screen:
+In the Host / Bank App this call is wrapped in a small service so it can be reused by every screen:
 
 ```dart
 final token = await AuthService().getClientToken();
@@ -355,7 +355,6 @@ onTap: () async {
       nid: user.nid,
       accountNumber: user.accountNumber,
       dob: user.dob,
-      preferredAuthenticationType: user.preferredAuthenticationType,
     );
 
     // 3. Launch Change Auth Type flow
@@ -390,7 +389,7 @@ Verifying a transaction is a two-stage process: the **bank backend (CBS)** creat
 
 ### Step 1 – Initialize the challenge (bank backend / CBS)
 
-Generate a unique `bankTxnId` and call the bank's challenge API (`initChallenge` in the sample app) to create a challenge for the transaction.
+Generate a unique `bankTxnId` and call the bank's challenge API (`initChallenge` in the Host / Bank App) to create a challenge for the transaction.
 
 **Request**
 
@@ -413,7 +412,7 @@ curl -X POST "https://your-api-base-url.com/transactions/initiate/challenge" \
 | Header | Description |
 | :--- | :--- |
 | `X-API-Key` | API key issued to your institution |
-| `X-SIGNATURE` | Lowercase hex SHA-256 of the canonical transaction payload. See [Signature Generation](#signature-generation-x-signature) |
+| `X-SIGNATURE` | Lowercase hex SHA-256 of the canonical transaction payload. |
 
 The `X-SIGNATURE` must be computed from the **same field values** sent in the request body (`amount`, `bankTxnId`, `currency`, `customerUniqueKey`, `fromAccount`, `toAccount`).
 
@@ -659,7 +658,6 @@ class TransactionHashService {
         MapEntry('customerUniqueKey', t.customerUniqueKey!),
       MapEntry('fromAccount', t.fromAccount),
       MapEntry('toAccount', t.toAccount),
-      // MapEntry('txnTimestamp', t.txnTimestamp!.toIso8601String()),
     ];
 
     final sb = StringBuffer('{');

@@ -303,6 +303,9 @@ class OneAuth implements OneAuthInterface {
   }
 
   @override
+  String? get sessionToken => _sessionToken;
+
+  @override
   String? get nonceBase64 => _nonceBase64;
 
   @override

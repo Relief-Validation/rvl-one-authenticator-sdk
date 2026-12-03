@@ -97,6 +97,8 @@ class _OneAuthVerificationModelScreenState extends State<OneAuthVerificationMode
                               builder: (context) => OneAuthTotpSetupScreen(
                                 user: widget.user,
                                 csrPem: widget.csrPem,
+                                sessionToken: OneAuth().sessionToken,
+                                nonceBase64: OneAuth().nonceBase64,
                                 onComplete: widget.onContinue,
                               ),
                             ),
