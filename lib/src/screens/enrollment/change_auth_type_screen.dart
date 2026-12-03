@@ -241,16 +241,31 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
     }
   }
 
-  bool _isVerifyResponseSuccessful(Map<String, dynamic> res) {
-    if (res['verified'] == false) return false;
-    final status = res['status']?.toString().toUpperCase();
-    if (status == 'FAILED' ||
+  bool _isAuthTypeChangeResponseFailure(Map<String, dynamic> res) {
+    final nested = res['data'] is Map ? res['data'] as Map : null;
+    if (res['verified'] == false ||
+        res['success'] == false ||
+        nested?['verified'] == false ||
+        nested?['success'] == false) {
+      return true;
+    }
+    final status =
+        (res['status'] ?? nested?['status'])?.toString().trim().toUpperCase();
+    return status == 'FAILED' ||
         status == 'DECLINED' ||
         status == 'DENIED' ||
-        status == 'REJECTED') {
-      return false;
-    }
+        status == 'REJECTED' ||
+        status == 'ERROR' ||
+        status == 'CANCELLED';
+  }
+
+  bool _isVerifyResponseSuccessful(Map<String, dynamic> res) {
+    if (_isAuthTypeChangeResponseFailure(res)) return false;
+    final nested = res['data'] is Map ? res['data'] as Map : null;
+    final status =
+        (res['status'] ?? nested?['status'])?.toString().trim().toUpperCase();
     if (res['verified'] == true ||
+        nested?['verified'] == true ||
         status == 'VERIFIED' ||
         status == 'SUCCESS' ||
         status == 'APPROVED') {
@@ -386,7 +401,8 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
         }
         final rawCode = notifRes['numberMatchingCode'] ??
             notifRes['number_matching_code'] ??
-            notifRes['data']?['numberMatchingCode'];
+            notifRes['data']?['numberMatchingCode'] ??
+            notifRes['data']?['number_matching_code'];
         if (rawCode != null && rawCode.toString().isNotEmpty) {
           initialNumberMatchingCode = rawCode.toString();
         }
@@ -517,7 +533,8 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
             chooseRes['data']?['totpSecret'];
         final rawCode = chooseRes['numberMatchingCode'] ??
             chooseRes['number_matching_code'] ??
-            chooseRes['data']?['numberMatchingCode'];
+            chooseRes['data']?['numberMatchingCode'] ??
+            chooseRes['data']?['number_matching_code'];
         if (rawCode != null && rawCode.toString().isNotEmpty) {
           initialNumberMatchingCode = rawCode.toString();
         }
@@ -614,6 +631,20 @@ class _OneAuthChangeAuthTypeScreenState extends State<OneAuthChangeAuthTypeScree
         totpCode: totpCode,
         userResponse: userResponse,
       );
+
+      if (_isAuthTypeChangeResponseFailure(res)) {
+        if (mounted) {
+          OneAuthSnackBar.show(
+            context,
+            message: formatApiErrorMessage(
+              res,
+              'Authentication type change verification failed.',
+            ),
+            isError: true,
+          );
+        }
+        return;
+      }
 
       if (mounted) {
         final displayName = _getDisplayNameForCode(_selectedModelCode!);

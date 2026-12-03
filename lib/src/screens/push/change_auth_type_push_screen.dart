@@ -46,7 +46,8 @@ class _OneAuthChangeAuthTypePushScreenState
     extends State<OneAuthChangeAuthTypePushScreen> {
   bool _isSubmitting = false;
   bool _hasCompleted = false;
-  List<String> _numberChoices = ['108', '042', '085'];
+  String? _expectedNumberMatchingCode;
+  List<String> _numberChoices = [];
   StreamSubscription<Map<String, dynamic>>? _pushSubscription;
 
   void _notifyComplete(dynamic result) {
@@ -58,8 +59,18 @@ class _OneAuthChangeAuthTypePushScreenState
     widget.onComplete(result);
   }
 
+  dynamic _extractPushCode(Map<String, dynamic> data) {
+    final nested = data['data'] is Map ? data['data'] as Map : null;
+    return data['numberMatchingCode'] ??
+        data['number_matching_code'] ??
+        nested?['numberMatchingCode'] ??
+        nested?['number_matching_code'];
+  }
+
   void _updateNumberChoices(dynamic pushCode) {
-    final codeStr = formatNumberMatchingCode(pushCode) ?? '108';
+    final codeStr = formatNumberMatchingCode(pushCode);
+    if (codeStr == null || codeStr.isEmpty) return;
+    _expectedNumberMatchingCode = codeStr;
     _numberChoices = generateNumberMatchingChoices(codeStr);
   }
 
@@ -79,8 +90,7 @@ class _OneAuthChangeAuthTypePushScreenState
     } else {
       final latestData = OneAuth().changeAuthTypeFlow.latestChallengeData;
       if (latestData != null) {
-        final pushCode =
-            latestData['numberMatchingCode'] ?? latestData['number_matching_code'];
+        final pushCode = _extractPushCode(latestData);
         if (pushCode != null) {
           _updateNumberChoices(pushCode);
         }
@@ -102,12 +112,13 @@ class _OneAuthChangeAuthTypePushScreenState
         return;
       }
 
-      if (isPushPayloadApproved(data, includeUserApproved: true)) {
+      if (widget.type == PushSetupType.approval &&
+          isPushPayloadApproved(data, includeUserApproved: true)) {
         _notifyComplete('true');
         return;
       }
 
-      final pushCode = data['numberMatchingCode'] ?? data['number_matching_code'];
+      final pushCode = _extractPushCode(data);
       if (pushCode != null) {
         setState(() {
           _updateNumberChoices(pushCode);
@@ -130,9 +141,31 @@ class _OneAuthChangeAuthTypePushScreenState
   }
 
   void _handleNumberSelected(String selectedNumber) {
-    if (_isSubmitting) return;
+    if (_isSubmitting || _hasCompleted) return;
+
+    final normalizedSelected =
+        formatNumberMatchingCode(selectedNumber) ?? selectedNumber.trim();
+    if (_expectedNumberMatchingCode == null ||
+        normalizedSelected != _expectedNumberMatchingCode) {
+      debugPrint(
+        'OneAuth ChangeAuthTypePushScreen: Selected number ($normalizedSelected) '
+        'does not match expected ($_expectedNumberMatchingCode). Rejecting change.',
+      );
+      if (mounted) {
+        OneAuthSnackBar.show(
+          context,
+          message: widget.isVerification
+              ? 'Incorrect number selected. Verification failed.'
+              : 'Incorrect number selected. Authentication type change cancelled.',
+          isError: true,
+        );
+      }
+      _notifyComplete(false);
+      return;
+    }
+
     setState(() => _isSubmitting = true);
-    _notifyComplete(selectedNumber);
+    _notifyComplete(normalizedSelected);
   }
 
   @override
@@ -167,7 +200,7 @@ class _OneAuthChangeAuthTypePushScreenState
               style: OneAuthTheme.subHeadingStyle(context),
             ),
             const SizedBox(height: 30),
-            if (isMatching) ...[
+            if (isMatching && _expectedNumberMatchingCode != null) ...[
               OneAuthNumberMatchingCard(
                 choices: _numberChoices,
                 isLoading: _isSubmitting,
