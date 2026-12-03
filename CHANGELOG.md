@@ -1,3 +1,11 @@
+## 0.14.0
+
+* Migrated `android/build.gradle` to AGP 9 / Built-in Kotlin (removed `apply plugin: 'kotlin-android'`, migrated `kotlinOptions` to `compilerOptions`, updated `compileSdk` to `36` and `minSdk` to `23`).
+* Handled nullable `PackageInfo.signingInfo` in `OneAuthPlugin.kt` for Android API 36 compatibility.
+* Upgraded dependencies: `freerasp` to `^9.1.0` (updated `SecurityService` config parameters), `device_info_plus` to `^13.3.0`, `package_info_plus` to `^10.2.2`, and `flutter_secure_storage` to `^11.2.0`.
+* Raised minimum iOS deployment target to `13.0` (required by `freerasp ^9.1.0`).
+* Updated `README.md` requirements, AGP 9 / Built-in Kotlin notes, host dependency compatibility, and version reference to `v0.14.0`.
+
 ## 0.13.0
 
 * Isolated push flows (`PushFlowType`), added `OneAuthChangeAuthTypePushScreen`, and extracted flow orchestrators for enrollment, auth type change, and transaction verification.

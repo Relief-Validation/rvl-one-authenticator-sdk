@@ -83,6 +83,52 @@ void main() {
       await pumpAtSize(tester, widget, const Size(800, 360));
       await pumpAtSize(tester, widget, const Size(640, 300));
     });
+
+    testWidgets(
+      'preserves TextField focus and state when soft keyboard shrinks viewport below compactHeightThreshold',
+      (tester) async {
+        final focusNode = FocusNode();
+        addTearDown(focusNode.dispose);
+
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          tester.view.resetViewInsets();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              appBar: const OneAuthAppBar(),
+              body: OneAuthResponsiveBody(
+                footer: OneAuthPrimaryButton(label: 'Continue', onPressed: () {}),
+                child: TextField(focusNode: focusNode),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        expect(focusNode.hasFocus, isTrue);
+
+        final editableStateBefore = tester.state<EditableTextState>(
+          find.byType(EditableText),
+        );
+
+        // Simulate soft keyboard opening and shrinking body height below 440dp.
+        tester.view.viewInsets = const FakeViewPadding(bottom: 420);
+        await tester.pumpAndSettle();
+
+        final editableStateAfter = tester.state<EditableTextState>(
+          find.byType(EditableText),
+        );
+        expect(focusNode.hasFocus, isTrue);
+        expect(identical(editableStateBefore, editableStateAfter), isTrue);
+      },
+    );
   });
 
   group('OneAuth SDK screens render without RenderFlex overflow in landscape', () {

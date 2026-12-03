@@ -137,11 +137,11 @@ class SecurityService with ChangeNotifier {
     final config = TalsecConfig(
       androidConfig: AndroidConfig(
         packageName: packageName,
-        signingCertHashes: certHashes,
+        certificateHashes: certHashes,
       ),
       iosConfig: IOSConfig(
-        bundleIds: [iosBundleId ?? packageName],
-        teamId: iosTeamId ?? 'UNKNOWN_TEAM_ID',
+        appBundleIds: [iosBundleId ?? packageName],
+        appTeamId: iosTeamId ?? 'UNKNOWN_TEAM_ID',
       ),
       watcherMail: watcherMail,
     );

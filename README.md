@@ -30,8 +30,8 @@ Unified authentication and identity SDK for mobile applications, providing a sec
 | :--- | :--- |
 | **Dart SDK** | `>= 3.0.0 < 4.0.0` |
 | **Flutter** | `>= 3.0.0` |
-| **Android** | `minSdkVersion 23` (Android 6.0+) |
-| **iOS** | `iOS 12.0+` |
+| **Android** | `minSdkVersion 23` (Android 6.0+), `compileSdk 36`, Java 17 |
+| **iOS** | `iOS 13.0+` |
 
 ---
 
@@ -45,7 +45,7 @@ dependencies:
    one_auth:
       git:
          url: https://github.com/Relief-Validation/rvl-one-authenticator-sdk.git
-         ref: v0.13.0
+         ref: v0.14.0
 ```
 
 ### Via Local Path (Monorepo)
@@ -54,6 +54,8 @@ dependencies:
    one_auth:
       path: packages/one_auth
 ```
+
+> **Host App Dependency Note:** `one_auth` depends on `flutter_secure_storage: ^11.2.0`, `package_info_plus: ^10.2.2`, `device_info_plus: ^13.3.0`, and `freerasp: ^9.1.0`. If your host app also declares `flutter_secure_storage` in its own `pubspec.yaml`, use `flutter_secure_storage: ^11.2.0` to avoid `win32` dependency resolution conflicts.
 
 Then import the SDK wherever you use it:
 
@@ -98,16 +100,19 @@ This single import exposes `OneAuth`, `OneAuthUser`, `FirebaseOptions`, `Transac
    ```
 
 4. In `android/app/build.gradle` (or `build.gradle.kts`):
-   - Ensure `minSdkVersion` is at least `23`.
-   - Enable core library desugaring:
+   - Ensure `minSdk` is at least `23` and `compileSdk` is at least `36`.
+   - Use Java 17 and enable core library desugaring:
      ```kotlin
      compileOptions {
          isCoreLibraryDesugaringEnabled = true
+         sourceCompatibility = JavaVersion.VERSION_17
+         targetCompatibility = JavaVersion.VERSION_17
      }
      dependencies {
          coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
      }
      ```
+   - **AGP 9 / Built-in Kotlin Note:** `one_auth` is migrated to Built-in Kotlin (no longer applies `kotlin-android`), but its transitive dependency `freerasp 9.1.0` still applies `kotlin-android` upstream. If your host app uses AGP 9, keep `android.builtInKotlin=false` in `android/gradle.properties` until `freerasp` adds Built-in Kotlin support.
 
 ### iOS
 Add `NSFaceIDUsageDescription` to your `ios/Runner/Info.plist`:
@@ -257,6 +262,7 @@ Pass the user data and the auth token to launch the complete pre-built enrollmen
 | `nid` | National ID number |
 | `accountNumber` | Primary bank account number |
 | `dob` | Date of birth, `YYYY-MM-DD` |
+| `preferredAuthenticationType` | Optional preferred MFA method (e.g. `PIN`, `BIOMETRIC`, `TOTP`, `PUSH`, `NUMBER_MATCHING`) |
 
 ### Example (from the Home screen)
 
@@ -264,48 +270,48 @@ Map your own user model to `OneAuthUser` — do not hard-code values in producti
 
 ```dart
 onTap: () async {
-if (user == null) return;
-final navigator = Navigator.of(context);
+  if (user == null) return;
+  final navigator = Navigator.of(context);
 
-// 1. Show a loading dialog while the token is fetched
-showDialog(
-context: context,
-barrierDismissible: false,
-builder: (_) => const Center(child: CircularProgressIndicator()),
-);
+  // 1. Show a loading dialog while the token is fetched
+  showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const Center(child: CircularProgressIndicator()),
+  );
 
-try {
-final token = await AuthService().getClientToken();
+  try {
+    final token = await AuthService().getClientToken();
 
-if (!mounted || !context.mounted) return;
-navigator.pop(); // 2. Close the loading dialog
+    if (!mounted || !context.mounted) return;
+    navigator.pop(); // 2. Close the loading dialog
 
-// 3. Map your app's user to OneAuthUser
-final oneAuthUser = OneAuthUser(
-id: user.id,
-name: user.name,
-email: user.email,
-phoneNumber: user.phoneNumber,
-nid: user.nid,
-accountNumber: user.accountNumber,
-dob: user.dob,
-);
+    // 3. Map your app's user to OneAuthUser
+    final oneAuthUser = OneAuthUser(
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phoneNumber: user.phoneNumber,
+      nid: user.nid,
+      accountNumber: user.accountNumber,
+      dob: user.dob,
+    );
 
-// 4. Launch the enrollment flow
-await OneAuth().startEnrollmentFlow(
-context,
-user: oneAuthUser,
-token: token,
-);
-} catch (e) {
-if (!mounted || !context.mounted) return;
-navigator.pop(); // Close the loading dialog on failure too
-OneAuthSnackBar.show(
-context,
-message: 'OneAuth Error: $e',
-isError: true,
-);
-}
+    // 4. Launch the enrollment flow
+    await OneAuth().startEnrollmentFlow(
+      context,
+      user: oneAuthUser,
+      token: token,
+    );
+  } catch (e) {
+    if (!mounted || !context.mounted) return;
+    navigator.pop(); // Close the loading dialog on failure too
+    OneAuthSnackBar.show(
+      context,
+      message: 'OneAuth Error: $e',
+      isError: true,
+    );
+  }
 },
 ```
 

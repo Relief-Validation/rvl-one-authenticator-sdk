@@ -1,6 +1,6 @@
 name: one_auth
 description: "Unified authentication SDK for mobile applications, supporting multi-factor authentication and secure sessions."
-version: 0.13.0
+version: 0.14.0
 homepage: https://github.com/Relief-Validation/rvl-one-authenticator-sdk
 repository: https://github.com/Relief-Validation/rvl-one-authenticator-sdk
 
@@ -19,12 +19,12 @@ dependencies:
   local_auth: ^2.3.0
   crypto: ^3.0.3
   decimal: ^3.0.0
-  flutter_secure_storage: ^9.0.0
-  package_info_plus: ^8.0.0
+  flutter_secure_storage: ^11.2.0
+  package_info_plus: ^10.2.2
   envied: ^0.5.4+1
-  device_info_plus: ^10.1.0
+  device_info_plus: ^13.3.0
   uuid: ^4.4.0
-  freerasp: ^6.1.1
+  freerasp: ^9.1.0
   permission_handler: ^11.3.1
   firebase_core: ^3.10.0
   firebase_messaging: ^15.2.0

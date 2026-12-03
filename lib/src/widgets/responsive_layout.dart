@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 
 /// Adaptive, overflow-proof scaffold body for OneAuth screens.
 ///
-/// - In comfortable vertical viewports (e.g. portrait), keeps [footer] pinned at
-///   the bottom while [child] scrolls independently.
+/// Uses a single unified [SingleChildScrollView] widget tree across all
+/// viewport heights so opening the soft keyboard or rotating the device never
+/// swaps subtrees or unmounts focused [TextField] widgets:
+/// - In comfortable vertical viewports (e.g. portrait), keeps [footer] pinned
+///   at the bottom via [MainAxisAlignment.spaceBetween].
 /// - In compact vertical viewports (e.g. landscape rotation or when the soft
-///   keyboard is open), merges [child] and [footer] into a single scrollable
-///   column so RenderFlex overflows cannot occur.
-/// - Constrains content to [maxWidth] on wide/landscape viewports for clean readability
-///   and respects horizontal/bottom [SafeArea] insets.
+///   keyboard is open), [child] and [footer] scroll together smoothly without
+///   RenderFlex overflows.
+/// - Constrains content to [maxWidth] on wide/landscape viewports for clean
+///   readability and respects horizontal/bottom [SafeArea] insets.
 class OneAuthResponsiveBody extends StatelessWidget {
   final Widget child;
   final Widget? footer;
@@ -45,60 +48,27 @@ class OneAuthResponsiveBody extends StatelessWidget {
       top: false,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final isCompactHeight = constraints.maxHeight < compactHeightThreshold;
-
-          if (isCompactHeight || footer == null) {
-            return SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: _constrain(
-                minHeight: constraints.maxHeight,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: footer != null
-                      ? MainAxisAlignment.spaceBetween
-                      : (centerVertically
-                          ? MainAxisAlignment.center
-                          : MainAxisAlignment.start),
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(padding: padding, child: child),
-                    if (footer != null)
-                      Padding(padding: footerPadding, child: footer!),
-                  ],
-                ),
+          return SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: _constrain(
+              minHeight: constraints.maxHeight,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: footer != null
+                    ? MainAxisAlignment.spaceBetween
+                    : (centerVertically
+                        ? MainAxisAlignment.center
+                        : MainAxisAlignment.start),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (centerVertically && footer != null)
+                    const SizedBox.shrink(),
+                  Padding(padding: padding, child: child),
+                  if (footer != null)
+                    Padding(padding: footerPadding, child: footer!),
+                ],
               ),
-            );
-          }
-
-          return Column(
-            children: [
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, innerConstraints) {
-                    return SingleChildScrollView(
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      child: _constrain(
-                        minHeight: innerConstraints.maxHeight,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: centerVertically
-                              ? MainAxisAlignment.center
-                              : MainAxisAlignment.start,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Padding(padding: padding, child: child),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              _constrain(
-                child: Padding(padding: footerPadding, child: footer!),
-              ),
-            ],
+            ),
           );
         },
       ),
